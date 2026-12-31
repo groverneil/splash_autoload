@@ -1,0 +1,222 @@
+import assert from "node:assert/strict"
+import test from "node:test"
+import { createEnsure } from "../ensure.js"
+
+test("ensure skips start on fast path when requested model is already serving", async () => {
+  let starts = 0
+  const ensure = createEnsure({
+    serving: async () => "org/model",
+    busy: async () => false,
+    onDisk: () => false,
+    start: async () => {
+      starts++
+      return { ok: true, log: "" }
+    },
+    sleep: async () => {},
+  })
+  await ensure("org/model")
+  assert.equal(starts, 0)
+})
+
+test("ensure throws when model is missing from disk", async () => {
+  const ensure = createEnsure({
+    serving: async () => undefined,
+    busy: async () => false,
+    onDisk: () => false,
+    start: async () => ({ ok: true, log: "" }),
+    sleep: async () => {},
+  })
+  await assert.rejects(() => ensure("org/missing"), /not downloaded/)
+})
+
+test("ensure waits while busy, times out at maxWait, and recovers queue after failure", async () => {
+  let busyCalls = 0
+  let serving = "org/old"
+  const ensure = createEnsure(
+    {
+      serving: async () => serving,
+      busy: async () => {
+        busyCalls++
+        return busyCalls <= 3
+      },
+      onDisk: () => true,
+      start: async (model) => {
+        serving = model
+        return { ok: true, log: "" }
+      },
+      sleep: async () => {},
+    },
+    { maxWait: 2 },
+  )
+
+  await assert.rejects(() => ensure("org/new"), /busy with another model/)
+  // Queue must remain usable after a failed request.
+  await ensure("org/new")
+  assert.equal(serving, "org/new")
+})
+
+test("ensure passes saved Splash CLI args and emits live loading/warming/ready progress", async () => {
+  const events = []
+  let receivedArgs = null
+  let serving = undefined
+
+  const ensure = createEnsure(
+    {
+      serving: async () => serving,
+      busy: async () => false,
+      onDisk: () => true,
+      start: async (model, args, onStatus) => {
+        receivedArgs = args
+        onStatus({ phase: "loading", stepsDone: null, stepsTotal: null, percent: null, message: "Loading" })
+        onStatus({ phase: "warming", stepsDone: 2, stepsTotal: 4, percent: 50, message: "Warming up (2/4)" })
+        serving = model
+        return { ok: true, log: "" }
+      },
+      sleep: async () => {},
+    },
+    {
+      loadConfig: () => ({
+        configured: true,
+        configPath: "/tmp/splash.json",
+        config: { version: 1, sampling: { temperature: 0.5 }, load: { max_context: "128K" } },
+      }),
+      onProgress: (p) => events.push(p),
+      now: () => 1000,
+    },
+  )
+
+  await ensure("org/qwen")
+  assert.deepEqual(receivedArgs, ["--sampling-default", "temperature=0.5", "--max-context", "128K"])
+  assert.deepEqual(
+    events.map((e) => e.phase),
+    ["starting", "starting", "loading", "warming", "ready"],
+  )
+  assert.equal(events[3].percent, 50)
+  assert.deepEqual(ensure.getSnapshot().lastLaunchedArgs, receivedArgs)
+})
+
+test("reload enforces strict order: wait(busy) -> stop -> saveConfig -> start(args) -> serving", async () => {
+  const order = []
+  let busyOnce = true
+  let serving = "org/qwen"
+  let savedConfig = null
+
+  const ensure = createEnsure(
+    {
+      serving: async () => serving,
+      busy: async () => {
+        order.push("busy")
+        if (busyOnce) {
+          busyOnce = false
+          return true
+        }
+        return false
+      },
+      onDisk: () => true,
+      stop: async () => {
+        order.push("stop")
+        serving = undefined
+        return { stopped: true, pids: [123] }
+      },
+      start: async (model, args) => {
+        order.push(`start:${args.join(" ")}`)
+        serving = model
+        return { ok: true, log: "" }
+      },
+      sleep: async () => {},
+    },
+    {
+      saveConfig: (cfg) => {
+        order.push("saveConfig")
+        savedConfig = cfg
+      },
+    },
+  )
+
+  const res = await ensure.reload({
+    model: "org/qwen",
+    sampling: { temperature: 0.3, repetition_penalty: 1.05 },
+    load: { kv_format: "int8" },
+    persist: true,
+  })
+
+  assert.deepEqual(order, [
+    "busy",
+    "busy",
+    "stop",
+    "saveConfig",
+    "start:--sampling-default temperature=0.3 --sampling-default repetition_penalty=1.05 --kv-format int8",
+  ])
+  assert.equal(savedConfig.sampling.temperature, 0.3)
+  assert.equal(res.serving, "org/qwen")
+})
+
+test("reload refuses invalid params without unloading and refuses non-Splash models", async () => {
+  let stopped = false
+  const ensure = createEnsure({
+    serving: async () => "org/qwen",
+    busy: async () => false,
+    onDisk: (m) => m === "org/qwen",
+    stop: async () => {
+      stopped = true
+      return { stopped: true, pids: [] }
+    },
+    start: async () => ({ ok: true, log: "" }),
+    sleep: async () => {},
+  })
+
+  await assert.rejects(
+    () => ensure.reload({ model: "org/qwen", sampling: { temperature: 99 } }),
+    (err) => err.code === "invalid_params",
+  )
+  await assert.rejects(
+    () => ensure.reload({ model: "anthropic/claude-sonnet-4", sampling: { temperature: 0.5 } }),
+    (err) => err.code === "not_splash_model",
+  )
+  assert.equal(stopped, false)
+})
+
+test("reload does not unload or restart Splash when only reasoning_effort changed", async () => {
+  let stopped = false
+  let started = false
+  let savedConfig = null
+
+  const ensure = createEnsure(
+    {
+      serving: async () => "org/qwen",
+      busy: async () => false,
+      onDisk: () => true,
+      stop: async () => {
+        stopped = true
+        return { stopped: true, pids: [1] }
+      },
+      start: async () => {
+        started = true
+        return { ok: true, log: "" }
+      },
+      sleep: async () => {},
+    },
+    {
+      loadConfig: () => ({
+        configured: true,
+        configPath: "/tmp/splash.json",
+        config: { version: 1, sampling: { temperature: 0.6 }, load: { max_context: "128K", reasoning_effort: "low" } },
+      }),
+      saveConfig: (cfg) => {
+        savedConfig = cfg
+      },
+    },
+  )
+
+  const res = await ensure.reload({
+    model: "org/qwen",
+    sampling: { temperature: 0.6 },
+    load: { max_context: "128K", reasoning_effort: "xhigh" },
+    persist: true,
+  })
+
+  assert.equal(res.reloaded, false)
+  assert.equal(stopped, false)
+  assert.equal(started, false)
+  assert.equal(savedConfig.load.reasoning_effort, "xhigh")
+})

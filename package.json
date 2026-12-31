@@ -1,0 +1,13 @@
+{
+  "name": "splash-autoload",
+  "version": "1.0.0",
+  "type": "module",
+  "exports": {
+    ".": "./index.js",
+    "./rpc": "./rpc.js",
+    "./tui": "./tui.jsx"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.js"
+  }
+}
