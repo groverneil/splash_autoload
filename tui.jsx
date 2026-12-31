@@ -13,12 +13,14 @@ import {
   renderSliderTrack,
   stepRowValue,
 } from "./sliders.js"
-import { getRobotFrameRows, resolveRobotStage } from "./sprites.js"
+import { getRobotFrameRows, pickDoneQuip, resolveRobotStage } from "./sprites.js"
 
 const ACTIVE_PHASES = new Set(["waiting", "unloading", "saving", "starting", "loading", "warming"])
 const SYS_POLL_MS = 2000
 const SPINNER_TICK_MS = 200
-const ROBOT_TICK_MS = 350
+const ROBOT_TICK_MS = 320
+const DONE_CELEBRATE_MS = 4500
+const IDLE_SLEEP_MS = 10000
 
 function renderBar(percent, width = 10, frame = 0) {
   if (percent === null || percent === undefined || Number.isNaN(percent)) {
@@ -263,6 +265,13 @@ export default Plugin.define({
     const [splashSelected, setSplashSelected] = createSignal(false)
     const [rpcError, setRpcError] = createSignal(null)
     const [liveDefaults, setLiveDefaults] = createSignal({})
+    const [celebrateUntil, setCelebrateUntil] = createSignal(0)
+    const [doneQuip, setDoneQuip] = createSignal("")
+    const [isSleeping, setIsSleeping] = createSignal(false)
+    let prevActivity = null
+    let quipIndex = 0
+    let idleSince = Date.now()
+    let tickCount = 0
     const robotEnabled = () => state().defaults?.ui?.robotAnimation !== false
 
     const computeSessionActivity = (id) => {
@@ -364,8 +373,35 @@ export default Plugin.define({
       const wantRunning = robotEnabled() && !disposed
       if (wantRunning && !robotTimer) {
         robotTimer = setInterval(() => {
+          const id = activeSessionID()
+          const currentActivity = computeSessionActivity(id)
+          const nowMs = Date.now()
+          const inLoadingOrError = ACTIVE_PHASES.has(state().progress?.phase) || state().progress?.phase === "error"
+          if (prevActivity && !currentActivity && state().serving) {
+            setDoneQuip(pickDoneQuip(quipIndex++))
+            setCelebrateUntil(nowMs + DONE_CELEBRATE_MS)
+            setIsSleeping(false)
+            idleSince = nowMs + DONE_CELEBRATE_MS
+          } else if (currentActivity || inLoadingOrError) {
+            if (celebrateUntil() > 0) setCelebrateUntil(0)
+            if (isSleeping()) setIsSleeping(false)
+            idleSince = nowMs
+          }
+          prevActivity = currentActivity
+
+          if (celebrateUntil() > 0 && nowMs >= celebrateUntil()) {
+            setCelebrateUntil(0)
+            idleSince = nowMs
+          }
+
+          const shouldSleep = !currentActivity && !inLoadingOrError && celebrateUntil() === 0 && nowMs - idleSince >= IDLE_SLEEP_MS
+          if (isSleeping() !== shouldSleep) setIsSleeping(shouldSleep)
+
+          tickCount++
           if (splashSelected() || Boolean(state().serving) || ACTIVE_PHASES.has(state().progress?.phase)) {
-            setRobotFrame((f) => f + 1)
+            if (!shouldSleep || tickCount % 3 === 0) {
+              setRobotFrame((f) => f + 1)
+            }
           }
         }, ROBOT_TICK_MS)
       } else if (!wantRunning && robotTimer) {
@@ -580,12 +616,21 @@ export default Plugin.define({
         const isActive = () => ACTIVE_PHASES.has(prog()?.phase)
         const showSplash = () =>
           splashSelected() || Boolean(st().serving) || st().loading || isActive() || prog()?.phase === "error"
+        const celebrating = () => celebrateUntil() > Date.now()
         const robotStage = () =>
           resolveRobotStage({
             phase: prog()?.phase,
             serving: st().serving,
             activity: computeSessionActivity(sid() || activeSessionID()),
+            celebrating: celebrating(),
+            sleeping: isSleeping(),
           })
+        const robotCaption = () => {
+          const stage = robotStage()
+          if (stage === "done" && doneQuip()) return doneQuip()
+          if (stage === "sleeping") return "zzz... · /robot"
+          return `${stage} · /robot`
+        }
         const robotRows = () => getRobotFrameRows(robotStage(), robotFrame())
 
         return (
@@ -633,7 +678,9 @@ export default Plugin.define({
                         </text>
                       )}
                     </For>
-                    <text dim>{`bot: ${robotStage()} · /robot`}</text>
+                    <text dim={robotStage() !== "done"} color={robotStage() === "done" ? "accent" : undefined}>
+                      {robotCaption()}
+                    </text>
                   </box>
                 </Show>
               </box>
