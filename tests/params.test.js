@@ -198,9 +198,14 @@ test("parseServerUrl, resolveModelPath, validateConfig, and getDefaultConfigPath
 
   const bad = validateConfig({
     server: { url: "not-a-url", command: [], startTimeoutMs: -5, unknown: true },
+    ui: { robotAnimation: "yes", extra: true },
   })
   assert.equal(bad.ok, false)
-  assert.equal(bad.errors.length, 4)
+  assert.equal(bad.errors.length, 6)
+
+  const badUiType = validateConfig({ ui: "invalid" })
+  assert.equal(badUiType.ok, false)
+  assert.deepEqual(badUiType.errors, ["ui must be an object"])
 
   const prevCfg = process.env.SPLASH_AUTOLOAD_CONFIG
   const prevXdg = process.env.XDG_CONFIG_HOME
