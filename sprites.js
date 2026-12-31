@@ -575,6 +575,62 @@ const RAW_FRAMES = Object.freeze({
       "................",
     ],
   ],
+  summarizing: [
+    [
+      "................",
+      ".......A........",
+      ".......D........",
+      "...LLLLBBBBBB...",
+      "...BDDDDDDDDD...",
+      "...BDEE..EEDB...",
+      "...BDEE..EEDB...",
+      "...BDDDDDDDDD...",
+      "..DBBBBBBBBBBD..",
+      ".DW.W.WWWW.W.WD.",
+      "..WW.W.GG.W.WW..",
+      "....BBBBBBBB....",
+      "....BBBBBBBB....",
+      ".....DD..DD.....",
+      ".....DD..DD.....",
+      "....DDD..DDD....",
+    ],
+    [
+      "................",
+      ".......G........",
+      ".......D........",
+      "...LLLLBBBBBB...",
+      "...BDDDDDDDDD...",
+      "...BDEE..EEDB...",
+      "...BDCC..CCDB...",
+      "...BDDDDDDDDD...",
+      "...BBBBBBBBBB...",
+      "..DDWWWWWWWWDD..",
+      "...B.W.GG.W.B...",
+      "....BBBBBBBB....",
+      "....BBBBBBBB....",
+      ".....DD..DD.....",
+      ".....DD..DD.....",
+      "....DDD..DDD....",
+    ],
+    [
+      "................",
+      ".......A........",
+      ".......D........",
+      "...LLLLBBBBBB...",
+      "...BDDDDDDDDD...",
+      "...BDEE..EEDB...",
+      "...BDEE..EEDB...",
+      "...BDDDDDDDDD...",
+      "...BBBBBBBBBB...",
+      "...DD.AAAA.DD...",
+      "....B.WWWW.B....",
+      "....BBBBBBBB....",
+      "....BBBBBBBB....",
+      ".....DD..DD.....",
+      ".....DD..DD.....",
+      "....DDD..DDD....",
+    ],
+  ],
 })
 
 export const CANVAS_WIDTH = 22
@@ -591,6 +647,7 @@ const STAGE_X_OFFSETS = Object.freeze({
   done: [0, -2, 0, 2, -1, 1],
   error: [-1, 1, -1, 1],
   sleeping: [0, 0, 0],
+  summarizing: [-1, 0, 1, 0],
 })
 
 export function shiftAndPadGrid(rows, dx = 0, canvasWidth = CANVAS_WIDTH) {
@@ -671,16 +728,18 @@ export function pickDoneQuip(index = 0) {
   return DONE_QUIPS[idx]
 }
 
-export function resolveRobotStage({ phase, activity, serving, celebrating, sleeping } = {}) {
+export function resolveRobotStage({ phase, activity, serving, celebrating, sleeping, toolFailed } = {}) {
   if (ACTIVE_LOADING_PHASES.has(phase)) return "loading"
   if (phase === "error") return "error"
   if (serving && activity) {
+    if (activity === "tool error") return "error"
     if (activity === "browsing") return "searching"
     if (activity === "delegating") return "calling tool"
     if (activity === "retrying") return "loading"
     if (ROBOT_SPRITE_PACK[activity]) return activity
     return "calling tool"
   }
+  if (serving && toolFailed) return "error"
   if (serving && celebrating) return "done"
   if (sleeping) return "sleeping"
   return "idle"

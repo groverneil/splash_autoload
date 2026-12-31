@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 import { Plugin } from "@opencode/plugin/tui"
 import { useKeyboard } from "@opentui/solid"
-import { For, Show, createSignal } from "solid-js"
+import { For, Index, Show, createSignal } from "solid-js"
 import { validateParams } from "./params.js"
 import { SplashAutoload } from "./rpc.js"
 import {
@@ -9,6 +9,7 @@ import {
   formatModelModeBadge,
   formatRowValue,
   getSliderRows,
+  hasRecentToolError,
   isRowAdjusted,
   renderSliderTrack,
   stepRowValue,
@@ -20,6 +21,7 @@ const SYS_POLL_MS = 2000
 const SPINNER_TICK_MS = 200
 const ROBOT_TICK_MS = 320
 const DONE_CELEBRATE_MS = 4500
+const TOOL_ERROR_HOLD_MS = 4000
 const IDLE_SLEEP_MS = 10000
 
 function renderBar(percent, width = 10, frame = 0) {
@@ -43,10 +45,10 @@ function formatElapsed(ms) {
   return s >= 60 ? `${Math.floor(s / 60)}m${String(s % 60).padStart(2, "0")}s` : `${s}s`
 }
 
-function shortModel(model) {
+function shortModel(model, maxLen = 26) {
   if (!model) return "none"
   const tail = model.split("/").pop() ?? model
-  return tail.length > 26 ? tail.slice(0, 23) + "..." : tail
+  return tail.length > maxLen ? tail.slice(0, Math.max(1, maxLen - 3)) + "..." : tail
 }
 
 function formatServingSummary(info) {
@@ -261,25 +263,34 @@ export default Plugin.define({
     })
     const [spinFrame, setSpinFrame] = createSignal(0)
     const [robotFrame, setRobotFrame] = createSignal(0)
-    const [activeSessionID, setActiveSessionID] = createSignal(null)
     const [splashSelected, setSplashSelected] = createSignal(false)
     const [rpcError, setRpcError] = createSignal(null)
     const [liveDefaults, setLiveDefaults] = createSignal({})
     const [celebrateUntil, setCelebrateUntil] = createSignal(0)
+    const [toolErrorUntil, setToolErrorUntil] = createSignal(0)
     const [doneQuip, setDoneQuip] = createSignal("")
     const [isSleeping, setIsSleeping] = createSignal(false)
+    let activeSessionID = null
     let prevActivity = null
     let quipIndex = 0
     let idleSince = Date.now()
     let tickCount = 0
     const robotEnabled = () => state().defaults?.ui?.robotAnimation !== false
 
+    const readSessionMessages = (id) => {
+      if (!id) return []
+      try {
+        return context.data?.session?.message?.list?.(id) ?? []
+      } catch {
+        return []
+      }
+    }
+
     const computeSessionActivity = (id) => {
       if (!state().serving || !id) return null
       try {
         const sessionStatus = context.data?.session?.status?.(id)
-        const messages = context.data?.session?.message?.list?.(id) ?? []
-        return deriveSessionActivity(sessionStatus, messages)
+        return deriveSessionActivity(sessionStatus, readSessionMessages(id))
       } catch {
         return null
       }
@@ -373,17 +384,26 @@ export default Plugin.define({
       const wantRunning = robotEnabled() && !disposed
       if (wantRunning && !robotTimer) {
         robotTimer = setInterval(() => {
-          const id = activeSessionID()
+          const id = activeSessionID
           const currentActivity = computeSessionActivity(id)
           const nowMs = Date.now()
           const inLoadingOrError = ACTIVE_PHASES.has(state().progress?.phase) || state().progress?.phase === "error"
           if (prevActivity && !currentActivity && state().serving) {
-            setDoneQuip(pickDoneQuip(quipIndex++))
-            setCelebrateUntil(nowMs + DONE_CELEBRATE_MS)
+            const endedOnToolError = prevActivity === "tool error" || hasRecentToolError(readSessionMessages(id))
             setIsSleeping(false)
-            idleSince = nowMs + DONE_CELEBRATE_MS
+            if (endedOnToolError) {
+              setCelebrateUntil(0)
+              setToolErrorUntil(nowMs + TOOL_ERROR_HOLD_MS)
+              idleSince = nowMs + TOOL_ERROR_HOLD_MS
+            } else {
+              setToolErrorUntil(0)
+              setDoneQuip(pickDoneQuip(quipIndex++))
+              setCelebrateUntil(nowMs + DONE_CELEBRATE_MS)
+              idleSince = nowMs + DONE_CELEBRATE_MS
+            }
           } else if (currentActivity || inLoadingOrError) {
             if (celebrateUntil() > 0) setCelebrateUntil(0)
+            if (currentActivity !== "tool error" && toolErrorUntil() > 0) setToolErrorUntil(0)
             if (isSleeping()) setIsSleeping(false)
             idleSince = nowMs
           }
@@ -393,8 +413,17 @@ export default Plugin.define({
             setCelebrateUntil(0)
             idleSince = nowMs
           }
+          if (toolErrorUntil() > 0 && nowMs >= toolErrorUntil()) {
+            setToolErrorUntil(0)
+            idleSince = nowMs
+          }
 
-          const shouldSleep = !currentActivity && !inLoadingOrError && celebrateUntil() === 0 && nowMs - idleSince >= IDLE_SLEEP_MS
+          const shouldSleep =
+            !currentActivity &&
+            !inLoadingOrError &&
+            celebrateUntil() === 0 &&
+            toolErrorUntil() === 0 &&
+            nowMs - idleSince >= IDLE_SLEEP_MS
           if (isSleeping() !== shouldSleep) setIsSleeping(shouldSleep)
 
           tickCount++
@@ -608,77 +637,93 @@ export default Plugin.define({
       append: "sidebar.content",
       render: (slotProps) => {
         const sid = () => slotProps?.sessionID
-        if (slotProps?.sessionID) setActiveSessionID(slotProps.sessionID)
-        refreshActiveProvider(slotProps?.sessionID)
+        if (slotProps?.sessionID) activeSessionID = slotProps.sessionID
         const s = () => sys()
         const st = () => state()
         const prog = () => st().progress
         const isActive = () => ACTIVE_PHASES.has(prog()?.phase)
+        const targetProvider = () => st().defaults?.providerId || "splash"
+        const isSplash = () => {
+          const id = sid() || activeSessionID
+          if (id) {
+            try {
+              const providerID = context.data?.session?.get?.(id)?.model?.providerID
+              if (providerID) return providerID === targetProvider()
+            } catch {}
+          }
+          return splashSelected()
+        }
         const showSplash = () =>
-          splashSelected() || Boolean(st().serving) || st().loading || isActive() || prog()?.phase === "error"
+          isSplash() || Boolean(st().serving) || st().loading || isActive() || prog()?.phase === "error"
         const celebrating = () => celebrateUntil() > Date.now()
+        const toolFailed = () => toolErrorUntil() > Date.now()
+        const currentActivity = () => computeSessionActivity(sid() || activeSessionID)
         const robotStage = () =>
           resolveRobotStage({
             phase: prog()?.phase,
             serving: st().serving,
-            activity: computeSessionActivity(sid() || activeSessionID()),
+            activity: currentActivity(),
             celebrating: celebrating(),
             sleeping: isSleeping(),
+            toolFailed: toolFailed(),
           })
         const robotCaption = () => {
           const stage = robotStage()
           if (stage === "done" && doneQuip()) return doneQuip()
+          if (stage === "error" && (toolFailed() || currentActivity() === "tool error")) return "tool failed · oops"
           if (stage === "sleeping") return "zzz... · /robot"
           return `${stage} · /robot`
         }
         const robotRows = () => getRobotFrameRows(robotStage(), robotFrame())
 
         return (
-          <box flexDirection="column" borderStyle="round" paddingX={1}>
-            <text bold>System</text>
-            <text>{`CPU ${String(Math.round(s().cpuPct)).padStart(3)}% ${renderBar(s().cpuPct, 10)}`}</text>
-            <text>{`RAM ${String(Math.round(s().ramPct)).padStart(3)}% ${renderBar(s().ramPct, 10)}`}</text>
-            <text dim>{`    ${formatGiB(s().ramUsedBytes)} / ${formatGiB(s().ramTotalBytes)}`}</text>
+          <box flexDirection="column" borderStyle="round" paddingX={1} width="100%" overflow="hidden" flexShrink={1} minWidth={0}>
+            <text bold wrapMode="none">System</text>
+            <text wrapMode="none">{`CPU ${String(Math.round(s().cpuPct)).padStart(3)}% ${renderBar(s().cpuPct, 10)}`}</text>
+            <text wrapMode="none">{`RAM ${String(Math.round(s().ramPct)).padStart(3)}% ${renderBar(s().ramPct, 10)}`}</text>
+            <text dim wrapMode="none">{`    ${formatGiB(s().ramUsedBytes)} / ${formatGiB(s().ramTotalBytes)}`}</text>
             <Show when={rpcError()}>
-              <text dim>{`RPC: ${String(rpcError()).slice(0, 26)}`}</text>
+              <text dim wrapMode="none">{`RPC: ${String(rpcError()).slice(0, 26)}`}</text>
             </Show>
 
             <Show when={showSplash()}>
-              <box flexDirection="column" marginTop={1}>
-                <text bold>Splash</text>
-                <text>{`Model: ${shortModel(prog()?.model || st().serving || st().lastLaunchedModel)}`}</text>
+              <box flexDirection="column" marginTop={1} overflow="hidden">
+                <text bold wrapMode="none">Splash</text>
+                <text wrapMode="none">{`Model: ${shortModel(prog()?.model || st().serving || st().lastLaunchedModel, 20)}`}</text>
                 <Show when={isActive()}>
                   <box flexDirection="column">
-                    <text>
+                    <text wrapMode="none">
                       {`${prog().phase} ${renderBar(prog().percent, 10, spinFrame())}${prog().percent !== null ? ` ${prog().percent}%` : ""}`}
                     </text>
-                    <text dim>{`${prog().message || prog().phase} · ${formatElapsed(prog().elapsedMs)}`}</text>
+                    <text dim wrapMode="none">{`${prog().message || prog().phase} · ${formatElapsed(prog().elapsedMs)}`}</text>
                   </box>
                 </Show>
                 <Show when={!isActive() && prog()?.phase === "error"}>
-                  <text>{`Error: ${prog().message}`}</text>
+                  <text wrapMode="none">{`Error: ${prog().message}`}</text>
                 </Show>
                 <Show when={!isActive() && prog()?.phase !== "error"}>
-                  <text dim>{st().serving ? "ready · /mparams · /splash" : "idle · /splash"}</text>
+                  <text dim wrapMode="none">{st().serving ? "ready · /mparams · /splash" : "idle · /splash"}</text>
                 </Show>
                 <Show when={robotEnabled()}>
-                  <box flexDirection="column" marginTop={1}>
-                    <For each={robotRows()}>
-                      {(runs) => (
-                        <text>
-                          <For each={runs}>
-                            {(run) =>
-                              run.fg || run.bg ? (
-                                <span style={{ fg: run.fg, bg: run.bg }}>{run.text}</span>
-                              ) : (
-                                run.text
-                              )
-                            }
-                          </For>
+                  <box flexDirection="column" marginTop={1} overflow="hidden">
+                    <Index each={robotRows()}>
+                      {(row) => (
+                        <text wrapMode="none">
+                          <Index each={row()}>
+                            {(run) => (
+                              <Show when={run().fg || run().bg} fallback={run().text}>
+                                <span style={{ fg: run().fg, bg: run().bg }}>{run().text}</span>
+                              </Show>
+                            )}
+                          </Index>
                         </text>
                       )}
-                    </For>
-                    <text dim={robotStage() !== "done"} color={robotStage() === "done" ? "accent" : undefined}>
+                    </Index>
+                    <text
+                      wrapMode="none"
+                      dim={robotStage() !== "done" && robotStage() !== "error"}
+                      color={robotStage() === "done" ? "accent" : robotStage() === "error" ? "error" : undefined}
+                    >
                       {robotCaption()}
                     </text>
                   </box>
@@ -702,7 +747,7 @@ export default Plugin.define({
         const getMessages = () => {
           const id = sid()
           if (!id) return []
-          if (activeSessionID() !== id) setActiveSessionID(id)
+          activeSessionID = id
           try {
             return context.data?.session?.message?.list?.(id) ?? []
           } catch {
@@ -747,8 +792,8 @@ export default Plugin.define({
 
         return (
           <Show when={showBadge()}>
-            <box flexShrink={0}>
-              <text color={badge().color} dim={badge().dim}>
+            <box flexShrink={0} overflow="hidden">
+              <text wrapMode="none" color={badge().color} dim={badge().dim}>
                 {badge().text}
               </text>
             </box>

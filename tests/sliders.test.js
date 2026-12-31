@@ -8,6 +8,7 @@ import {
   formatModelModeBadge,
   formatRowValue,
   getSliderRows,
+  hasRecentToolError,
   isRowAdjusted,
   renderSliderTrack,
   stepRowValue,
@@ -144,6 +145,96 @@ test("deriveSessionActivity maps OpenCode v2 type-based and role-based messages 
   assert.equal(classifyToolActivity("webfetch"), "browsing")
   assert.equal(classifyToolActivity("task"), "delegating")
   assert.equal(classifyToolActivity("unknown_tool"), "calling tool")
+})
+
+test("tool call failure lifecycle reports error safely and recovers on next step", () => {
+  const failedCall = [
+    { type: "user", text: "run tests" },
+    {
+      type: "assistant",
+      content: [
+        { type: "tool", name: "bash", state: { status: "error", error: { message: "exit code 1" } } },
+      ],
+    },
+  ]
+  assert.equal(deriveSessionActivity("running", failedCall), "tool error")
+  assert.equal(hasRecentToolError(failedCall), true)
+  assert.deepEqual(formatModelModeBadge({ phase: "ready", serving: "org/m", activity: "tool error" }), {
+    text: "! tool error",
+    color: "error",
+    dim: false,
+  })
+
+  // Malformed error/state payloads must never throw.
+  assert.equal(
+    deriveSessionActivity("running", [{ type: "assistant", content: [{ type: "tool", name: "bash", state: null }] }]),
+    "thinking",
+  )
+  assert.equal(
+    deriveSessionActivity("running", [
+      { type: "assistant", content: [{ type: "tool", name: "bash", state: { status: "error" } }] },
+    ]),
+    "tool error",
+  )
+  assert.equal(hasRecentToolError(null), false)
+
+  // Mid-turn recovery: a new running tool clears error immediately.
+  const recoveringTool = [
+    { type: "user", text: "run tests" },
+    {
+      type: "assistant",
+      content: [
+        { type: "tool", name: "bash", state: { status: "error", error: { message: "exit code 1" } } },
+        { type: "tool", name: "read", state: { status: "running" } },
+      ],
+    },
+  ]
+  assert.equal(deriveSessionActivity("running", recoveringTool), "reading")
+  assert.equal(hasRecentToolError(recoveringTool), false)
+
+  // Recovery via assistant text clears error.
+  const recoveringText = [
+    { type: "user", text: "run tests" },
+    {
+      type: "assistant",
+      content: [
+        { type: "tool", name: "bash", state: { status: "error", error: { message: "exit code 1" } } },
+        { type: "text", text: "Looks like a test failed, fixing it..." },
+      ],
+    },
+  ]
+  assert.equal(deriveSessionActivity("running", recoveringText), "writing")
+  assert.equal(hasRecentToolError(recoveringText), false)
+
+  // If turn ends right on the failed tool, hasRecentToolError stays true so celebration is suppressed.
+  assert.equal(deriveSessionActivity("idle", failedCall), null)
+  assert.equal(hasRecentToolError(failedCall), true)
+})
+
+test("compaction/summarization reports summarizing and clears prior tool error", () => {
+  const compacting = [
+    {
+      type: "assistant",
+      content: [{ type: "tool", name: "bash", state: { status: "error", error: { message: "boom" } } }],
+    },
+    { type: "compaction", status: "running" },
+  ]
+  assert.equal(deriveSessionActivity("running", compacting), "summarizing")
+  assert.equal(deriveSessionActivity("idle", compacting), "summarizing")
+  assert.equal(deriveSessionActivity("compacting", []), "summarizing")
+  assert.equal(hasRecentToolError(compacting), false)
+  assert.deepEqual(formatModelModeBadge({ phase: "ready", serving: "org/m", activity: "summarizing" }), {
+    text: "● summarizing",
+    color: "accent",
+    dim: false,
+  })
+
+  const completed = [
+    { type: "assistant", content: [{ type: "text", text: "old" }] },
+    { type: "compaction", status: "completed" },
+  ]
+  assert.equal(deriveSessionActivity("idle", completed), null)
+  assert.equal(deriveSessionActivity("running", completed), "thinking")
 })
 
 test("formatModelModeBadge reflects Splash phase, live activity, and reasoning effort mode", () => {

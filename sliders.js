@@ -236,30 +236,52 @@ export function classifyToolActivity(toolName) {
 const ACTIVE_TOOL_STATUSES = new Set(["streaming", "pending", "running", "active"])
 const BUSY_SESSION_STATUSES = new Set(["running", "busy", "streaming", "active"])
 
-export function deriveSessionActivity(status, messages) {
-  const statusType = typeof status === "string" ? status : status?.type
-  if (statusType === "retry") return "retrying"
-  if (!BUSY_SESSION_STATUSES.has(statusType)) return null
-  if (!Array.isArray(messages) || messages.length === 0) return "thinking"
-
-  let assistantMsg = null
+function getLastAssistantParts(messages) {
+  if (!Array.isArray(messages) || messages.length === 0) return null
   for (let i = messages.length - 1; i >= 0; i--) {
     const msg = messages[i]
     if (!msg) continue
     const kind = msg.type || msg.role
-    if (kind === "user") return "thinking"
+    if (kind === "user" || kind === "compaction") return []
     if (kind === "assistant") {
-      assistantMsg = msg
-      break
+      return Array.isArray(msg.content)
+        ? msg.content
+        : Array.isArray(msg.parts)
+          ? msg.parts
+          : []
     }
   }
-  if (!assistantMsg) return "thinking"
+  return null
+}
 
-  const parts = Array.isArray(assistantMsg.content)
-    ? assistantMsg.content
-    : Array.isArray(assistantMsg.parts)
-      ? assistantMsg.parts
-      : []
+function hasActiveCompaction(messages) {
+  if (!Array.isArray(messages) || messages.length === 0) return false
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const msg = messages[i]
+    if (!msg) continue
+    const kind = msg.type || msg.role
+    if (kind === "compaction") return msg.status !== "completed"
+    if (kind === "user" || kind === "assistant") return false
+  }
+  return false
+}
+
+export function hasRecentToolError(messages) {
+  const parts = getLastAssistantParts(messages)
+  if (!parts || parts.length === 0) return false
+  const last = parts[parts.length - 1]
+  return last?.type === "tool" && last?.state?.status === "error"
+}
+
+export function deriveSessionActivity(status, messages) {
+  const statusType = typeof status === "string" ? status : status?.type
+  if (statusType === "retry") return "retrying"
+  if (statusType === "compacting" || statusType === "summarizing") return "summarizing"
+  if (hasActiveCompaction(messages)) return "summarizing"
+  if (!BUSY_SESSION_STATUSES.has(statusType)) return null
+
+  const parts = getLastAssistantParts(messages)
+  if (!parts || parts.length === 0) return "thinking"
 
   for (let i = parts.length - 1; i >= 0; i--) {
     const part = parts[i]
@@ -272,6 +294,7 @@ export function deriveSessionActivity(status, messages) {
   }
 
   const last = parts[parts.length - 1]
+  if (last?.type === "tool" && last?.state?.status === "error") return "tool error"
   if (last?.type === "reasoning") return "thinking"
   if (last?.type === "text") return "writing"
   if (last?.type === "tool-call") return classifyToolActivity(last.name || last.toolName)
@@ -285,6 +308,9 @@ export function formatModelModeBadge({ phase, percent, serving, reasoningEffort,
   }
   if (phase === "error") {
     return { text: "! splash · error", color: "error", dim: false }
+  }
+  if (serving && activity === "tool error") {
+    return { text: "! tool error", color: "error", dim: false }
   }
   if (serving && activity) {
     return { text: `● ${activity}`, color: "accent", dim: false }
