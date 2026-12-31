@@ -195,7 +195,7 @@ function SliderModal(props) {
             ? props.mode === "reload"
               ? "Unloading → saving → reloading Splash..."
               : "Saving defaults..."
-            : "○ default   ●* adjusted   ↑↓ move  ←→ slide (shift fine)"}
+            : "* adjusted   ↑↓ move   ←→ slide (shift fine)"}
         </text>
         <Show when={!busy()}>
           <text dim>

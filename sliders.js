@@ -152,16 +152,20 @@ export function stepRowValue(row, current, delta, fine = false, liveDefaults = {
   return roundTo(clamped, row.decimals)
 }
 
+const EIGHTH_BLOCKS = ["", "▏", "▎", "▍", "▌", "▋", "▊", "▉"]
+
 export function renderSliderTrack(row, value, width = 16, liveDefaults = {}) {
+  if (width <= 0) return ""
   const adjusted = isRowAdjusted(value)
   const effective = adjusted ? Number(value) : Number(getEffectiveDefault(row, liveDefaults))
   const span = row.max - row.min
   const ratio = span > 0 ? Math.max(0, Math.min(1, (effective - row.min) / span)) : 0
-  const pos = Math.round(ratio * (width - 1))
-  const left = "─".repeat(pos)
-  const right = "─".repeat(width - 1 - pos)
-  const thumb = adjusted ? "●" : "○"
-  return `${left}${thumb}${right}`
+  const totalEighths = Math.round(ratio * width * 8)
+  const full = Math.floor(totalEighths / 8)
+  const rem = totalEighths % 8
+  const partial = rem > 0 ? EIGHTH_BLOCKS[rem] : ""
+  const emptyCount = Math.max(0, width - full - (rem > 0 ? 1 : 0))
+  return `${"█".repeat(full)}${partial}${"░".repeat(emptyCount)}`
 }
 
 export function formatRowValue(row, value, liveDefaults = {}) {

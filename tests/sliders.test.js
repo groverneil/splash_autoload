@@ -28,16 +28,25 @@ test("stepRowValue cycles load preset options in both directions", () => {
   assert.equal(stepRowValue(ctx, "1M", 1), null)
 })
 
-test("renderSliderTrack renders hollow thumb for untouched default and solid thumb for adjusted", () => {
+test("renderSliderTrack renders eighth-block sub-character progress bars", () => {
   const temp = byKey("temperature")
-  const defTrack = renderSliderTrack(temp, undefined, 11)
-  const setTrack = renderSliderTrack(temp, 0, 11)
-  const maxTrack = renderSliderTrack(temp, 2, 11)
+  assert.equal(renderSliderTrack(temp, undefined, 16), "████████░░░░░░░░")
+  assert.equal(renderSliderTrack(temp, 0, 16), "░░░░░░░░░░░░░░░░")
+  assert.equal(renderSliderTrack(temp, 2, 16), "████████████████")
+  assert.equal(renderSliderTrack(temp, 0.95, 16), "███████▋░░░░░░░░")
+  assert.equal(renderSliderTrack(temp, 1.01, 16), "████████▏░░░░░░░")
+  assert.equal(renderSliderTrack(temp, 1, 0), "")
 
-  assert.equal(defTrack.length, 11)
-  assert.equal(defTrack.includes("○"), true)
-  assert.equal(setTrack.startsWith("●"), true)
-  assert.equal(maxTrack.endsWith("●"), true)
+  const minP = byKey("min_p")
+  const blocks = ["▏", "▎", "▍", "▌", "▋", "▊", "▉"]
+  for (let i = 1; i <= 7; i++) {
+    const track = renderSliderTrack(minP, i / 80, 10)
+    assert.equal(track.length, 10)
+    assert.equal(track, `${blocks[i - 1]}░░░░░░░░░`)
+  }
+  assert.equal(renderSliderTrack(minP, 8 / 80, 10), "█░░░░░░░░░")
+  assert.equal(renderSliderTrack(minP, 0.5, 10), "█████░░░░░")
+  assert.equal(renderSliderTrack(minP, 1, 10), "██████████")
 })
 
 test("formatRowValue shows actual default values instead of the word default", () => {
