@@ -140,6 +140,27 @@ export default Plugin.define({
       async getSystemStats() {
         return sysmon.sample()
       },
+      async setUiFlags(input) {
+        const current = loadConfig(getDefaultConfigPath()).config
+        const nextUi = {
+          ...current.ui,
+          ...(typeof input?.robotAnimation === "boolean" ? { robotAnimation: input.robotAnimation } : {}),
+        }
+        const saved = saveConfig(
+          {
+            ui: nextUi,
+            sampling: current.sampling,
+            load: current.load,
+          },
+          getDefaultConfigPath(),
+        )
+        emit("config.updated", { configured: true, defaults: saved.config })
+        return {
+          configured: true,
+          configPath: saved.configPath,
+          defaults: saved.config,
+        }
+      },
     })
 
     // Strict Splash-only hook: never runs for cloud models and never mutates request payloads.

@@ -195,3 +195,103 @@ export function formatRowValue(row, value, liveDefaults = {}) {
   if (row.kind === "cycle") return String(value)
   return Number(value).toFixed(row.decimals)
 }
+
+const ACTIVE_MODE_PHASES = new Set(["waiting", "unloading", "saving", "starting", "loading", "warming"])
+
+const TOOL_ACTIVITY_MAP = new Map([
+  ["read", "reading"],
+  ["view", "reading"],
+  ["cat", "reading"],
+  ["list", "reading"],
+  ["ls", "reading"],
+  ["glob", "searching"],
+  ["grep", "searching"],
+  ["find", "searching"],
+  ["search", "searching"],
+  ["codesearch", "searching"],
+  ["write", "writing"],
+  ["edit", "writing"],
+  ["patch", "writing"],
+  ["apply_patch", "writing"],
+  ["multiedit", "writing"],
+  ["create", "writing"],
+  ["bash", "running"],
+  ["shell", "running"],
+  ["exec", "running"],
+  ["run_command", "running"],
+  ["webfetch", "browsing"],
+  ["websearch", "browsing"],
+  ["fetch", "browsing"],
+  ["browser", "browsing"],
+  ["task", "delegating"],
+  ["agent", "delegating"],
+  ["subagent", "delegating"],
+])
+
+export function classifyToolActivity(toolName) {
+  const key = String(toolName ?? "").trim().toLowerCase()
+  return TOOL_ACTIVITY_MAP.get(key) ?? "calling tool"
+}
+
+const ACTIVE_TOOL_STATUSES = new Set(["streaming", "pending", "running", "active"])
+const BUSY_SESSION_STATUSES = new Set(["running", "busy", "streaming", "active"])
+
+export function deriveSessionActivity(status, messages) {
+  const statusType = typeof status === "string" ? status : status?.type
+  if (statusType === "retry") return "retrying"
+  if (!BUSY_SESSION_STATUSES.has(statusType)) return null
+  if (!Array.isArray(messages) || messages.length === 0) return "thinking"
+
+  let assistantMsg = null
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const msg = messages[i]
+    if (!msg) continue
+    const kind = msg.type || msg.role
+    if (kind === "user") return "thinking"
+    if (kind === "assistant") {
+      assistantMsg = msg
+      break
+    }
+  }
+  if (!assistantMsg) return "thinking"
+
+  const parts = Array.isArray(assistantMsg.content)
+    ? assistantMsg.content
+    : Array.isArray(assistantMsg.parts)
+      ? assistantMsg.parts
+      : []
+
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const part = parts[i]
+    if (part?.type === "tool") {
+      const toolStatus = part.state?.status
+      if (ACTIVE_TOOL_STATUSES.has(toolStatus)) {
+        return classifyToolActivity(part.name)
+      }
+    }
+  }
+
+  const last = parts[parts.length - 1]
+  if (last?.type === "reasoning") return "thinking"
+  if (last?.type === "text") return "writing"
+  if (last?.type === "tool-call") return classifyToolActivity(last.name || last.toolName)
+  return "thinking"
+}
+
+export function formatModelModeBadge({ phase, percent, serving, reasoningEffort, activity } = {}) {
+  if (ACTIVE_MODE_PHASES.has(phase)) {
+    const suffix = phase === "warming" && percent !== null && percent !== undefined ? `warming ${percent}%` : phase
+    return { text: `◐ splash · ${suffix}`, color: "warning", dim: false }
+  }
+  if (phase === "error") {
+    return { text: "! splash · error", color: "error", dim: false }
+  }
+  if (serving && activity) {
+    return { text: `● ${activity}`, color: "accent", dim: false }
+  }
+  const effort = reasoningEffort ? String(reasoningEffort).trim() : ""
+  if (serving) {
+    return { text: `● splash · ${effort || "ready"}`, color: "accent", dim: false }
+  }
+  return { text: `○ splash · ${effort || "idle"}`, color: undefined, dim: true }
+}

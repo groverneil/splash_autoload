@@ -4,11 +4,21 @@ import { useKeyboard } from "@opentui/solid"
 import { For, Show, createSignal } from "solid-js"
 import { validateParams } from "./params.js"
 import { SplashAutoload } from "./rpc.js"
-import { formatRowValue, getSliderRows, isRowAdjusted, renderSliderTrack, stepRowValue } from "./sliders.js"
+import {
+  deriveSessionActivity,
+  formatModelModeBadge,
+  formatRowValue,
+  getSliderRows,
+  isRowAdjusted,
+  renderSliderTrack,
+  stepRowValue,
+} from "./sliders.js"
+import { getRobotFrameRows, resolveRobotStage } from "./sprites.js"
 
 const ACTIVE_PHASES = new Set(["waiting", "unloading", "saving", "starting", "loading", "warming"])
 const SYS_POLL_MS = 2000
 const SPINNER_TICK_MS = 200
+const ROBOT_TICK_MS = 350
 
 function renderBar(percent, width = 10, frame = 0) {
   if (percent === null || percent === undefined || Number.isNaN(percent)) {
@@ -248,8 +258,30 @@ export default Plugin.define({
       updatedAt: 0,
     })
     const [spinFrame, setSpinFrame] = createSignal(0)
+    const [robotFrame, setRobotFrame] = createSignal(0)
+    const [activeSessionID, setActiveSessionID] = createSignal(null)
     const [splashSelected, setSplashSelected] = createSignal(false)
     const [rpcError, setRpcError] = createSignal(null)
+    const [liveDefaults, setLiveDefaults] = createSignal({})
+    const robotEnabled = () => state().defaults?.ui?.robotAnimation !== false
+
+    const computeSessionActivity = (id) => {
+      if (!state().serving || !id) return null
+      try {
+        const sessionStatus = context.data?.session?.status?.(id)
+        const messages = context.data?.session?.message?.list?.(id) ?? []
+        return deriveSessionActivity(sessionStatus, messages)
+      } catch {
+        return null
+      }
+    }
+
+    const refreshLiveDefaults = async () => {
+      try {
+        const info = await rpc.getServingParams({})
+        if (!disposed) setLiveDefaults(deriveLiveDefaults(info.modelInfo, info.status))
+      } catch {}
+    }
 
     const refreshActiveProvider = (sessionID) => {
       try {
@@ -267,7 +299,10 @@ export default Plugin.define({
         if (disposed) return
         setRpcError(null)
         setState(s)
+        syncRobotTimer()
         if (s.system) setSys(s.system)
+        if (s.serving) refreshLiveDefaults()
+        else setLiveDefaults({})
       } catch (err) {
         if (!disposed) setRpcError(err?.message ?? "RPC error")
       }
@@ -302,6 +337,7 @@ export default Plugin.define({
         serving: progress.phase === "ready" ? progress.model : prev.serving,
         progress,
       }))
+      if (progress.phase === "ready") refreshLiveDefaults()
     })
 
     subscribeRpcEvent("config.updated", (payload) => {
@@ -310,6 +346,8 @@ export default Plugin.define({
         configured: payload.configured,
         defaults: payload.defaults,
       }))
+      syncRobotTimer()
+      if (state().serving) refreshLiveDefaults()
     })
 
     subscribeRpcEvent("setup.needed", async (payload) => {
@@ -321,7 +359,31 @@ export default Plugin.define({
     const spinTimer = setInterval(() => {
       if (ACTIVE_PHASES.has(state().progress?.phase)) setSpinFrame((f) => f + 1)
     }, SPINNER_TICK_MS)
-    disposers.push(() => clearInterval(sysTimer), () => clearInterval(spinTimer))
+    let robotTimer = null
+    const syncRobotTimer = () => {
+      const wantRunning = robotEnabled() && !disposed
+      if (wantRunning && !robotTimer) {
+        robotTimer = setInterval(() => {
+          if (splashSelected() || Boolean(state().serving) || ACTIVE_PHASES.has(state().progress?.phase)) {
+            setRobotFrame((f) => f + 1)
+          }
+        }, ROBOT_TICK_MS)
+      } else if (!wantRunning && robotTimer) {
+        clearInterval(robotTimer)
+        robotTimer = null
+      }
+    }
+    syncRobotTimer()
+    disposers.push(
+      () => clearInterval(sysTimer),
+      () => clearInterval(spinTimer),
+      () => {
+        if (robotTimer) {
+          clearInterval(robotTimer)
+          robotTimer = null
+        }
+      },
+    )
 
     const openCustomDialog = (renderFn) => {
       if (typeof context.ui.dialog.show === "function") return context.ui.dialog.show(renderFn)
@@ -448,6 +510,28 @@ export default Plugin.define({
       }
     }
 
+    const toggleRobotAnimation = async () => {
+      try {
+        const next = !robotEnabled()
+        const res = await rpc.setUiFlags({ robotAnimation: next })
+        setState((prev) => ({
+          ...prev,
+          configured: res.configured,
+          defaults: res.defaults,
+        }))
+        syncRobotTimer()
+        context.ui.toast.show({
+          message: next ? "Splash robot animation enabled" : "Splash robot animation disabled",
+          variant: "success",
+        })
+      } catch (err) {
+        context.ui.toast.show({
+          message: `Failed to toggle robot animation: ${err?.message ?? String(err)}`,
+          variant: "error",
+        })
+      }
+    }
+
     const unregKeymap = context.keymap.layer(() => ({
       mode: "global",
       priority: 10,
@@ -470,6 +554,15 @@ export default Plugin.define({
           enabled: () => true,
           run: () => showServingParams(),
         },
+        {
+          id: "splash.robot",
+          title: "Splash: Toggle Robot Animation",
+          group: "Splash",
+          palette: true,
+          slash: { name: "robot", aliases: ["splash-robot"] },
+          enabled: () => true,
+          run: () => toggleRobotAnimation(),
+        },
       ],
       bindings: [],
     }))
@@ -477,14 +570,23 @@ export default Plugin.define({
 
     const unregSlot = context.ui.slot({
       append: "sidebar.content",
-      render: ({ sessionID } = {}) => {
-        refreshActiveProvider(sessionID)
+      render: (slotProps) => {
+        const sid = () => slotProps?.sessionID
+        if (slotProps?.sessionID) setActiveSessionID(slotProps.sessionID)
+        refreshActiveProvider(slotProps?.sessionID)
         const s = () => sys()
         const st = () => state()
         const prog = () => st().progress
         const isActive = () => ACTIVE_PHASES.has(prog()?.phase)
         const showSplash = () =>
           splashSelected() || Boolean(st().serving) || st().loading || isActive() || prog()?.phase === "error"
+        const robotStage = () =>
+          resolveRobotStage({
+            phase: prog()?.phase,
+            serving: st().serving,
+            activity: computeSessionActivity(sid() || activeSessionID()),
+          })
+        const robotRows = () => getRobotFrameRows(robotStage(), robotFrame())
 
         return (
           <box flexDirection="column" borderStyle="round" paddingX={1}>
@@ -514,6 +616,26 @@ export default Plugin.define({
                 <Show when={!isActive() && prog()?.phase !== "error"}>
                   <text dim>{st().serving ? "ready · /mparams · /splash" : "idle · /splash"}</text>
                 </Show>
+                <Show when={robotEnabled()}>
+                  <box flexDirection="column" marginTop={1}>
+                    <For each={robotRows()}>
+                      {(runs) => (
+                        <text>
+                          <For each={runs}>
+                            {(run) =>
+                              run.fg || run.bg ? (
+                                <span style={{ fg: run.fg, bg: run.bg }}>{run.text}</span>
+                              ) : (
+                                run.text
+                              )
+                            }
+                          </For>
+                        </text>
+                      )}
+                    </For>
+                    <text dim>{`bot: ${robotStage()} · /robot`}</text>
+                  </box>
+                </Show>
               </box>
             </Show>
           </box>
@@ -521,6 +643,73 @@ export default Plugin.define({
       },
     })
     if (typeof unregSlot === "function") disposers.push(unregSlot)
+
+    const unregFooterSlot = context.ui.slot({
+      append: "prompt.footer",
+      render: (slotProps) => {
+        const sid = () => slotProps?.sessionID
+        const st = () => state()
+        const prog = () => st().progress
+        const isActive = () => ACTIVE_PHASES.has(prog()?.phase)
+        const targetProvider = () => st().defaults?.providerId || "splash"
+        const getMessages = () => {
+          const id = sid()
+          if (!id) return []
+          if (activeSessionID() !== id) setActiveSessionID(id)
+          try {
+            return context.data?.session?.message?.list?.(id) ?? []
+          } catch {
+            return []
+          }
+        }
+        const isSplashSession = () => {
+          const id = sid()
+          if (!id) return splashSelected()
+          try {
+            const session = context.data?.session?.get?.(id)
+            const providerID = session?.model?.providerID
+            if (providerID) return providerID === targetProvider()
+          } catch {}
+          const messages = getMessages()
+          for (let i = messages.length - 1; i >= 0; i--) {
+            const msgProvider = messages[i]?.model?.providerID
+            if (msgProvider) return msgProvider === targetProvider()
+          }
+          return splashSelected()
+        }
+        const showBadge = () => isSplashSession() || isActive()
+        const activity = () => {
+          const id = sid()
+          if (!st().serving || !id) return null
+          try {
+            const sessionStatus = context.data?.session?.status?.(id)
+            return deriveSessionActivity(sessionStatus, getMessages())
+          } catch {
+            return null
+          }
+        }
+        const reasoningEffort = () => st().defaults?.load?.reasoning_effort || liveDefaults().reasoning_effort || null
+        const badge = () =>
+          formatModelModeBadge({
+            phase: prog()?.phase,
+            percent: prog()?.percent,
+            serving: st().serving,
+            reasoningEffort: reasoningEffort(),
+            activity: activity(),
+          })
+
+        return (
+          <Show when={showBadge()}>
+            <box flexShrink={0}>
+              <text color={badge().color} dim={badge().dim}>
+                {badge().text}
+              </text>
+            </box>
+          </Show>
+        )
+      },
+    })
+    if (typeof unregFooterSlot === "function") disposers.push(unregFooterSlot)
 
     syncState().then(() => {
       if (!disposed && !state().configured && splashSelected()) {

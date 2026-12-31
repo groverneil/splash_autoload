@@ -159,12 +159,14 @@ test("saveConfig and loadConfig round-trip atomically and preserve server/provid
     assert.equal(raw.sampling.temperature, 0.7)
     assert.equal(raw.load.max_context, "64K")
 
-    // Saving slider-only params must preserve providerId and server config.
+    // Saving slider-only params must preserve providerId, server, and ui config.
+    saveConfig({ ui: { robotAnimation: false }, sampling: { temperature: 0.7 }, load: {} }, file)
     saveConfig({ sampling: { temperature: 0.5 }, load: { max_memory: "24g" } }, file)
     const loaded = loadConfig(file)
     assert.equal(loaded.configured, true)
     assert.deepEqual(loaded.errors, [])
     assert.equal(loaded.config.providerId, "local-splash")
+    assert.equal(loaded.config.ui.robotAnimation, false)
     assert.equal(loaded.config.server.url, "http://127.0.0.1:9000")
     assert.equal(loaded.config.server.modelDir, "/opt/models")
     assert.deepEqual(loaded.config.server.extraArgs, ["--persistent-cache"])

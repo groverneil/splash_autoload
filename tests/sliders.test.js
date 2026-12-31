@@ -3,6 +3,9 @@ import test from "node:test"
 import {
   SLIDER_ROWS,
   buildMemoryPresets,
+  classifyToolActivity,
+  deriveSessionActivity,
+  formatModelModeBadge,
   formatRowValue,
   getSliderRows,
   isRowAdjusted,
@@ -83,4 +86,105 @@ test("buildMemoryPresets and getSliderRows scale max_memory options to host RAM"
   const mem32 = rows32.find((r) => r.key === "max_memory")
   assert.deepEqual(mem32.options, [null, "8G", "12G", "16G", "20G", "24G", "28G"])
   assert.notEqual(mem32.options, byKey("max_memory").options)
+})
+
+test("deriveSessionActivity maps OpenCode v2 type-based and role-based messages to live activity labels", () => {
+  assert.equal(deriveSessionActivity("idle", []), null)
+  assert.equal(deriveSessionActivity("retry", []), "retrying")
+  assert.equal(deriveSessionActivity("running", []), "thinking")
+  // OpenCode v2.7.0 uses `msg.type` ("user" / "assistant") rather than `msg.role`.
+  assert.equal(deriveSessionActivity("running", [{ type: "user", text: "hi" }]), "thinking")
+  assert.equal(
+    deriveSessionActivity("running", [{ type: "assistant", content: [{ type: "reasoning", text: "..." }] }]),
+    "thinking",
+  )
+  assert.equal(
+    deriveSessionActivity("running", [{ type: "assistant", content: [{ type: "text", text: "Hi" }] }]),
+    "writing",
+  )
+  assert.equal(
+    deriveSessionActivity("running", [
+      { type: "assistant", content: [{ type: "tool", name: "read", state: { status: "running" } }] },
+    ]),
+    "reading",
+  )
+  assert.equal(
+    deriveSessionActivity("running", [
+      { type: "assistant", content: [{ type: "tool", name: "bash", state: { status: "streaming" } }] },
+    ]),
+    "running",
+  )
+  assert.equal(
+    deriveSessionActivity("running", [
+      { type: "assistant", content: [{ type: "tool", name: "edit", state: { status: "pending" } }] },
+    ]),
+    "writing",
+  )
+  assert.equal(
+    deriveSessionActivity("running", [
+      { type: "assistant", content: [{ type: "tool", name: "custom_mcp_tool", state: { status: "running" } }] },
+    ]),
+    "calling tool",
+  )
+  assert.equal(
+    deriveSessionActivity("running", [
+      { type: "assistant", content: [{ type: "tool", name: "read", state: { status: "completed" } }] },
+    ]),
+    "thinking",
+  )
+  // Also stays compatible with `msg.role`.
+  assert.equal(
+    deriveSessionActivity("running", [
+      { role: "assistant", content: [{ type: "tool", name: "write", state: { status: "running" } }] },
+    ]),
+    "writing",
+  )
+  assert.equal(classifyToolActivity("grep"), "searching")
+  assert.equal(classifyToolActivity("bash"), "running")
+  assert.equal(classifyToolActivity("webfetch"), "browsing")
+  assert.equal(classifyToolActivity("task"), "delegating")
+  assert.equal(classifyToolActivity("unknown_tool"), "calling tool")
+})
+
+test("formatModelModeBadge reflects Splash phase, live activity, and reasoning effort mode", () => {
+  assert.deepEqual(formatModelModeBadge({ phase: "idle", serving: null }), {
+    text: "○ splash · idle",
+    color: undefined,
+    dim: true,
+  })
+  assert.deepEqual(formatModelModeBadge({ phase: "ready", serving: "org/m", activity: "reading" }), {
+    text: "● reading",
+    color: "accent",
+    dim: false,
+  })
+  assert.deepEqual(formatModelModeBadge({ phase: "warming", percent: 64, serving: null, activity: "thinking" }), {
+    text: "◐ splash · warming 64%",
+    color: "warning",
+    dim: false,
+  })
+  assert.deepEqual(formatModelModeBadge({ phase: "idle", serving: "org/m", reasoningEffort: "low" }), {
+    text: "● splash · low",
+    color: "accent",
+    dim: false,
+  })
+  assert.deepEqual(formatModelModeBadge({ phase: "ready", serving: "org/m" }), {
+    text: "● splash · ready",
+    color: "accent",
+    dim: false,
+  })
+  assert.deepEqual(formatModelModeBadge({ phase: "loading", serving: null }), {
+    text: "◐ splash · loading",
+    color: "warning",
+    dim: false,
+  })
+  assert.deepEqual(formatModelModeBadge({ phase: "warming", percent: 64, serving: null }), {
+    text: "◐ splash · warming 64%",
+    color: "warning",
+    dim: false,
+  })
+  assert.deepEqual(formatModelModeBadge({ phase: "error", serving: null }), {
+    text: "! splash · error",
+    color: "error",
+    dim: false,
+  })
 })

@@ -6,6 +6,9 @@ import { dirname, isAbsolute, join, resolve, sep } from "node:path"
 
 export const CONFIG_VERSION = 1
 export const DEFAULT_PROVIDER_ID = "splash"
+export const DEFAULT_UI_CONFIG = Object.freeze({
+  robotAnimation: true,
+})
 export const DEFAULT_SERVER_CONFIG = Object.freeze({
   url: "http://127.0.0.1:8000",
   command: Object.freeze(["splash", "serve"]),
@@ -198,11 +201,18 @@ export function resolveModelPath(model, modelDir = DEFAULT_SERVER_CONFIG.modelDi
   return candidate
 }
 
+export function defaultUiConfig() {
+  return {
+    robotAnimation: DEFAULT_UI_CONFIG.robotAnimation,
+  }
+}
+
 export function emptyConfig() {
   return {
     version: CONFIG_VERSION,
     providerId: DEFAULT_PROVIDER_ID,
     server: defaultServerConfig(),
+    ui: defaultUiConfig(),
     sampling: {},
     load: {},
   }
@@ -293,6 +303,28 @@ export function validateServerConfig(rawServer) {
   return { ok: errors.length === 0, errors, server }
 }
 
+export function validateUiConfig(rawUi) {
+  const errors = []
+  const ui = defaultUiConfig()
+  if (rawUi === undefined || rawUi === null) {
+    return { ok: true, errors, ui }
+  }
+  if (!isPlainObject(rawUi)) {
+    return { ok: false, errors: ["ui must be an object"], ui }
+  }
+  for (const key of Object.keys(rawUi)) {
+    if (key !== "robotAnimation") errors.push(`Unknown ui setting: ${key}`)
+  }
+  if (rawUi.robotAnimation !== undefined) {
+    if (typeof rawUi.robotAnimation !== "boolean") {
+      errors.push("ui.robotAnimation must be a boolean")
+    } else {
+      ui.robotAnimation = rawUi.robotAnimation
+    }
+  }
+  return { ok: errors.length === 0, errors, ui }
+}
+
 export function validateConfig(input = {}) {
   const errors = []
   let providerId = DEFAULT_PROVIDER_ID
@@ -307,6 +339,9 @@ export function validateConfig(input = {}) {
   const serverCheck = validateServerConfig(input?.server)
   errors.push(...serverCheck.errors)
 
+  const uiCheck = validateUiConfig(input?.ui)
+  errors.push(...uiCheck.errors)
+
   const paramCheck = validateParams({ sampling: input?.sampling, load: input?.load })
   errors.push(...paramCheck.errors)
 
@@ -317,6 +352,7 @@ export function validateConfig(input = {}) {
       version: CONFIG_VERSION,
       providerId,
       server: serverCheck.server,
+      ui: uiCheck.ui,
       sampling: paramCheck.config.sampling,
       load: paramCheck.config.load,
     },
@@ -428,6 +464,12 @@ export function saveConfig(input, configPath = getDefaultConfigPath()) {
           ? { ...existing.server, ...input.server }
           : input.server
         : existing.server,
+    ui:
+      input?.ui !== undefined
+        ? isPlainObject(input.ui)
+          ? { ...existing.ui, ...input.ui }
+          : input.ui
+        : existing.ui,
     sampling: input?.sampling ?? {},
     load: input?.load ?? {},
   }

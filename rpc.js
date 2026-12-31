@@ -35,16 +35,26 @@ const serverConfigSchema = {
   additionalProperties: false,
 }
 
+const uiConfigSchema = {
+  type: "object",
+  properties: {
+    robotAnimation: { type: "boolean" },
+  },
+  required: ["robotAnimation"],
+  additionalProperties: false,
+}
+
 const configSchema = {
   type: "object",
   properties: {
     version: { type: "number" },
     providerId: { type: "string" },
     server: serverConfigSchema,
+    ui: uiConfigSchema,
     sampling: paramMapSchema,
     load: paramMapSchema,
   },
-  required: ["version", "providerId", "server", "sampling", "load"],
+  required: ["version", "providerId", "server", "ui", "sampling", "load"],
   additionalProperties: false,
 }
 
@@ -232,6 +242,25 @@ export const SplashAutoload = Rpc.define({
     getSystemStats: {
       input: { type: "object", additionalProperties: false },
       output: systemStatsSchema,
+    },
+    setUiFlags: {
+      input: {
+        type: "object",
+        properties: {
+          robotAnimation: { type: "boolean" },
+        },
+        additionalProperties: false,
+      },
+      output: {
+        type: "object",
+        properties: {
+          configured: { type: "boolean" },
+          configPath: { type: "string" },
+          defaults: configSchema,
+        },
+        required: ["configured", "configPath", "defaults"],
+        additionalProperties: false,
+      },
     },
   },
   events: {
