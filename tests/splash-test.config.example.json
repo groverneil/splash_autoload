@@ -1,0 +1,13 @@
+{
+  "modelDir": "~/models",
+  "model": "org/my-local-model",
+  "draftModel": null,
+  "memoryPreset": null,
+  "lowMemoryPreset": "1G",
+  "port": 8019,
+  "command": ["splash", "serve"],
+  "extraArgs": [],
+  "startTimeoutMs": 240000,
+  "stopTimeoutMs": 20000,
+  "requestTimeoutMs": 5000
+}

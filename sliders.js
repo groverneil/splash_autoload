@@ -1,6 +1,25 @@
 // Pure slider & preset-stepper metadata and math for the Splash TUI dialog.
 import { KV_FORMATS, REASONING_EFFORTS } from "./params.js"
 
+export function buildMemoryPresets(totalBytes) {
+  const totalGiB = Number.isFinite(totalBytes) && totalBytes > 0 ? totalBytes / 1024 ** 3 : 0
+  if (totalGiB < 4) return [null, "8G", "12G", "16G", "24G", "32G"]
+  const maxGiB = Math.max(2, Math.floor(totalGiB * 0.9))
+  const step = totalGiB <= 16 ? 2 : totalGiB <= 36 ? 4 : totalGiB <= 64 ? 8 : totalGiB <= 128 ? 16 : 32
+  const start = Math.max(step, Math.floor((totalGiB * 0.25) / step) * step)
+  const options = [null]
+  for (let g = start; g <= maxGiB; g += step) options.push(`${g}G`)
+  if (options.length === 1) options.push(`${maxGiB}G`)
+  return options
+}
+
+export function getSliderRows(totalMemoryBytes) {
+  const memoryOptions = buildMemoryPresets(totalMemoryBytes)
+  return SLIDER_ROWS.map((row) =>
+    row.key === "max_memory" ? { ...row, options: memoryOptions } : row,
+  )
+}
+
 export const SLIDER_ROWS = Object.freeze([
   // Sampling sliders
   {

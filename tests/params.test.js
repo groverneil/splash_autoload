@@ -1,9 +1,19 @@
 import assert from "node:assert/strict"
 import { mkdtempSync, readFileSync, rmSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
-import { buildSplashArgs, loadConfig, needsReload, saveConfig, validateParams } from "../params.js"
+import {
+  buildSplashArgs,
+  getDefaultConfigPath,
+  loadConfig,
+  needsReload,
+  parseServerUrl,
+  resolveModelPath,
+  saveConfig,
+  validateConfig,
+  validateParams,
+} from "../params.js"
 
 test("validateParams accepts valid sampling and load parameters and normalizes casing", () => {
   const res = validateParams({
@@ -119,26 +129,89 @@ test("needsReload returns false for reasoning_effort-only changes and true for l
   )
 })
 
-test("saveConfig and loadConfig round-trip atomically in a dedicated JSON file", () => {
+test("saveConfig and loadConfig round-trip atomically and preserve server/providerId on slider saves", () => {
   const dir = mkdtempSync(join(tmpdir(), "splash-params-"))
   try {
     const file = join(dir, "splash-autoload.json")
     assert.equal(loadConfig(file).configured, false)
 
     saveConfig(
-      { sampling: { temperature: 0.7 }, load: { max_context: "64k" } },
+      {
+        providerId: "local-splash",
+        server: {
+          url: "http://127.0.0.1:9000",
+          command: ["splash", "serve"],
+          modelDir: "/opt/models",
+          extraArgs: ["--persistent-cache"],
+          draftModels: { "org/model": "org/draft" },
+          startTimeoutMs: 120000,
+        },
+        sampling: { temperature: 0.7 },
+        load: { max_context: "64k" },
+      },
       file,
     )
     const raw = JSON.parse(readFileSync(file, "utf8"))
     assert.equal(raw.version, 1)
+    assert.equal(raw.providerId, "local-splash")
+    assert.equal(raw.server.url, "http://127.0.0.1:9000")
+    assert.equal(raw.server.modelDir, "/opt/models")
     assert.equal(raw.sampling.temperature, 0.7)
     assert.equal(raw.load.max_context, "64K")
 
+    // Saving slider-only params must preserve providerId and server config.
+    saveConfig({ sampling: { temperature: 0.5 }, load: { max_memory: "24g" } }, file)
     const loaded = loadConfig(file)
     assert.equal(loaded.configured, true)
     assert.deepEqual(loaded.errors, [])
-    assert.deepEqual(loaded.config, raw)
+    assert.equal(loaded.config.providerId, "local-splash")
+    assert.equal(loaded.config.server.url, "http://127.0.0.1:9000")
+    assert.equal(loaded.config.server.modelDir, "/opt/models")
+    assert.deepEqual(loaded.config.server.extraArgs, ["--persistent-cache"])
+    assert.deepEqual(loaded.config.server.draftModels, { "org/model": "org/draft" })
+    assert.equal(loaded.config.server.startTimeoutMs, 120000)
+    assert.equal(loaded.config.sampling.temperature, 0.5)
+    assert.equal(loaded.config.load.max_memory, "24G")
   } finally {
     rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("parseServerUrl, resolveModelPath, validateConfig, and getDefaultConfigPath handle portability rules", () => {
+  assert.deepEqual(parseServerUrl("http://127.0.0.1:8000/"), {
+    url: "http://127.0.0.1:8000",
+    origin: "http://127.0.0.1:8000",
+    hostname: "127.0.0.1",
+    port: 8000,
+    isLocal: true,
+  })
+  assert.equal(parseServerUrl("https://gpu.example.com").port, 443)
+  assert.equal(parseServerUrl("https://gpu.example.com").isLocal, false)
+  assert.equal(parseServerUrl("ftp://invalid"), null)
+
+  assert.equal(resolveModelPath("org/model", "~/models"), join(homedir(), "models", "org", "model"))
+  assert.equal(resolveModelPath("../etc/passwd", "/opt/models"), null)
+  assert.equal(resolveModelPath("/abs/path", "/opt/models"), null)
+  assert.equal(resolveModelPath("", "/opt/models"), null)
+
+  const bad = validateConfig({
+    server: { url: "not-a-url", command: [], startTimeoutMs: -5, unknown: true },
+  })
+  assert.equal(bad.ok, false)
+  assert.equal(bad.errors.length, 4)
+
+  const prevCfg = process.env.SPLASH_AUTOLOAD_CONFIG
+  const prevXdg = process.env.XDG_CONFIG_HOME
+  try {
+    delete process.env.SPLASH_AUTOLOAD_CONFIG
+    process.env.XDG_CONFIG_HOME = "/tmp/custom-xdg"
+    assert.equal(getDefaultConfigPath(), "/tmp/custom-xdg/opencode/splash-autoload.json")
+    process.env.SPLASH_AUTOLOAD_CONFIG = "/tmp/explicit.json"
+    assert.equal(getDefaultConfigPath(), "/tmp/explicit.json")
+  } finally {
+    if (prevCfg === undefined) delete process.env.SPLASH_AUTOLOAD_CONFIG
+    else process.env.SPLASH_AUTOLOAD_CONFIG = prevCfg
+    if (prevXdg === undefined) delete process.env.XDG_CONFIG_HOME
+    else process.env.XDG_CONFIG_HOME = prevXdg
   }
 })

@@ -8,14 +8,43 @@ const paramMapSchema = {
   additionalProperties: { type: ["string", "number", "null"] },
 }
 
+const serverConfigSchema = {
+  type: "object",
+  properties: {
+    url: { type: "string" },
+    command: { type: "array", items: { type: "string" } },
+    modelDir: { type: "string" },
+    extraArgs: { type: "array", items: { type: "string" } },
+    draftModels: { type: "object", additionalProperties: { type: "string" } },
+    startTimeoutMs: { type: "number" },
+    stopTimeoutMs: { type: "number" },
+    requestTimeoutMs: { type: "number" },
+    busyWaitSeconds: { type: "number" },
+  },
+  required: [
+    "url",
+    "command",
+    "modelDir",
+    "extraArgs",
+    "draftModels",
+    "startTimeoutMs",
+    "stopTimeoutMs",
+    "requestTimeoutMs",
+    "busyWaitSeconds",
+  ],
+  additionalProperties: false,
+}
+
 const configSchema = {
   type: "object",
   properties: {
     version: { type: "number" },
+    providerId: { type: "string" },
+    server: serverConfigSchema,
     sampling: paramMapSchema,
     load: paramMapSchema,
   },
-  required: ["version", "sampling", "load"],
+  required: ["version", "providerId", "server", "sampling", "load"],
   additionalProperties: false,
 }
 

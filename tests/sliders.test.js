@@ -1,6 +1,14 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { SLIDER_ROWS, formatRowValue, isRowAdjusted, renderSliderTrack, stepRowValue } from "../sliders.js"
+import {
+  SLIDER_ROWS,
+  buildMemoryPresets,
+  formatRowValue,
+  getSliderRows,
+  isRowAdjusted,
+  renderSliderTrack,
+  stepRowValue,
+} from "../sliders.js"
 
 const byKey = (key) => SLIDER_ROWS.find((r) => r.key === key)
 
@@ -60,4 +68,19 @@ test("formatRowValue shows actual default values instead of the word default", (
   assert.equal(formatRowValue(byKey("reasoning_effort"), null, { reasoning_effort: "low" }), "low")
   assert.equal(isRowAdjusted(undefined), false)
   assert.equal(isRowAdjusted(0.6), true)
+})
+
+test("buildMemoryPresets and getSliderRows scale max_memory options to host RAM", () => {
+  const GiB = 1024 ** 3
+  assert.deepEqual(buildMemoryPresets(16 * GiB), [null, "4G", "6G", "8G", "10G", "12G", "14G"])
+  assert.deepEqual(buildMemoryPresets(32 * GiB), [null, "8G", "12G", "16G", "20G", "24G", "28G"])
+  assert.deepEqual(buildMemoryPresets(48 * GiB), [null, "8G", "16G", "24G", "32G", "40G"])
+  assert.deepEqual(buildMemoryPresets(64 * GiB), [null, "16G", "24G", "32G", "40G", "48G", "56G"])
+  assert.deepEqual(buildMemoryPresets(128 * GiB), [null, "32G", "48G", "64G", "80G", "96G", "112G"])
+  assert.deepEqual(buildMemoryPresets(0), [null, "8G", "12G", "16G", "24G", "32G"])
+
+  const rows32 = getSliderRows(32 * GiB)
+  const mem32 = rows32.find((r) => r.key === "max_memory")
+  assert.deepEqual(mem32.options, [null, "8G", "12G", "16G", "20G", "24G", "28G"])
+  assert.notEqual(mem32.options, byKey("max_memory").options)
 })

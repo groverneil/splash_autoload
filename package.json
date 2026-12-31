@@ -8,6 +8,7 @@
     "./tui": "./tui.jsx"
   },
   "scripts": {
-    "test": "node --test tests/*.test.js"
+    "test": "node --test tests/*.test.js",
+    "test:integration": "SPLASH_INTEGRATION=1 node --test tests/splash-memory.integration.test.js"
   }
 }

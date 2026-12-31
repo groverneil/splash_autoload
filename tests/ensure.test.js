@@ -1,6 +1,9 @@
 import assert from "node:assert/strict"
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import test from "node:test"
-import { createEnsure } from "../ensure.js"
+import { buildLaunchArgs, createEnsure, real } from "../ensure.js"
 
 test("ensure skips start on fast path when requested model is already serving", async () => {
   let starts = 0
@@ -26,7 +29,53 @@ test("ensure throws when model is missing from disk", async () => {
     start: async () => ({ ok: true, log: "" }),
     sleep: async () => {},
   })
-  await assert.rejects(() => ensure("org/missing"), /not downloaded/)
+  await assert.rejects(() => ensure("org/missing"), /not found in/)
+})
+
+test("buildLaunchArgs resolves model strictly inside modelDir and real.onDisk ignores HF cache", () => {
+  const args = buildLaunchArgs("org/model", ["--max-memory", "24G"], {
+    url: "http://127.0.0.1:9001",
+    modelDir: "/opt/models",
+    extraArgs: ["--persistent-cache"],
+    draftModels: { "org/model": "meta/draft" },
+  })
+  assert.deepEqual(args, [
+    "--model",
+    "org/model",
+    "--model-dir",
+    "/opt/models/org/model",
+    "--host",
+    "127.0.0.1",
+    "--port",
+    "9001",
+    "--persistent-cache",
+    "--draft-model",
+    "/opt/models/meta/draft",
+    "--max-memory",
+    "24G",
+  ])
+  assert.throws(() => buildLaunchArgs("../escape", [], { modelDir: "/opt/models" }), /Invalid model path/)
+
+  const root = mkdtempSync(join(tmpdir(), "splash-models-"))
+  try {
+    mkdirSync(join(root, "org", "present"), { recursive: true })
+    assert.equal(real.onDisk("org/present", { modelDir: root }), true)
+    assert.equal(real.onDisk("org/missing", { modelDir: root }), false)
+    assert.equal(real.onDisk("../outside", { modelDir: root }), false)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("ensure fails immediately when io.start reports failure", async () => {
+  const ensure = createEnsure({
+    serving: async () => undefined,
+    busy: async () => false,
+    onDisk: () => true,
+    start: async () => ({ ok: false, code: 1, log: "Error · Insufficient memory" }),
+    sleep: async () => {},
+  })
+  await assert.rejects(() => ensure("org/model"), /Insufficient memory/)
 })
 
 test("ensure waits while busy, times out at maxWait, and recovers queue after failure", async () => {

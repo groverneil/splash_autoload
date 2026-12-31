@@ -1,6 +1,6 @@
 import { Plugin } from "@opencode/plugin"
-import { URL, createEnsure, real } from "./ensure.js"
-import { getDefaultConfigPath, loadConfig, saveConfig, validateParams } from "./params.js"
+import { createEnsure, real } from "./ensure.js"
+import { DEFAULT_PROVIDER_ID, getDefaultConfigPath, loadConfig, saveConfig, validateParams } from "./params.js"
 import { SplashAutoload } from "./rpc.js"
 import { createSysMon } from "./sysmon.js"
 
@@ -40,7 +40,7 @@ export default Plugin.define({
     const buildState = async () => {
       const cfg = loadConfig(getDefaultConfigPath())
       const snap = ensure.getSnapshot()
-      const serving = (await real.serving()) ?? null
+      const serving = (await real.serving(cfg.config.server)) ?? null
       const system = await sysmon.sample()
       return {
         configured: cfg.configured,
@@ -119,12 +119,13 @@ export default Plugin.define({
       async getServingParams() {
         const cfg = loadConfig(getDefaultConfigPath())
         const snap = ensure.getSnapshot()
-        const [modelsResp, statusResp] = await Promise.all([real.models(), real.status()])
+        const server = cfg.config.server
+        const [modelsResp, statusResp] = await Promise.all([real.models(server), real.status(server)])
         const modelInfo = modelsResp?.data?.[0] ?? null
         const serving = modelInfo?.id ?? null
         const launchedByPlugin = Boolean(serving && snap.lastLaunchedModel === serving)
         return {
-          url: URL,
+          url: server.url,
           configPath: cfg.configPath,
           configured: cfg.configured,
           serving,
@@ -142,10 +143,11 @@ export default Plugin.define({
     })
 
     // Strict Splash-only hook: never runs for cloud models and never mutates request payloads.
+    const providerId = loadConfig(getDefaultConfigPath()).config.providerId || DEFAULT_PROVIDER_ID
     await ctx.session.hook(
       "model.request",
       async (event) => {
-        if (event?.model?.providerID && event.model.providerID !== "splash") return
+        if (event?.model?.providerID && event.model.providerID !== providerId) return
         const cfg = loadConfig(getDefaultConfigPath())
         if (!cfg.configured && registration) {
           emit("setup.needed", { model: event.model.id })
@@ -153,7 +155,7 @@ export default Plugin.define({
         }
         await ensure(event.model.id)
       },
-      { providerID: "splash" },
+      { providerID: providerId },
     )
 
     return () => {

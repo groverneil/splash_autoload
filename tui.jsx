@@ -4,13 +4,11 @@ import { useKeyboard } from "@opentui/solid"
 import { For, Show, createSignal } from "solid-js"
 import { validateParams } from "./params.js"
 import { SplashAutoload } from "./rpc.js"
-import { SLIDER_ROWS, formatRowValue, isRowAdjusted, renderSliderTrack, stepRowValue } from "./sliders.js"
+import { formatRowValue, getSliderRows, isRowAdjusted, renderSliderTrack, stepRowValue } from "./sliders.js"
 
 const ACTIVE_PHASES = new Set(["waiting", "unloading", "saving", "starting", "loading", "warming"])
 const SYS_POLL_MS = 2000
 const SPINNER_TICK_MS = 200
-const SAMPLING_ROWS = SLIDER_ROWS.filter((r) => r.group === "sampling")
-const LOAD_ROWS = SLIDER_ROWS.filter((r) => r.group === "load")
 
 function renderBar(percent, width = 10, frame = 0) {
   if (percent === null || percent === undefined || Number.isNaN(percent)) {
@@ -88,6 +86,9 @@ function SliderModal(props) {
   const [error, setError] = createSignal("")
   const [busy, setBusy] = createSignal(false)
   const liveDefaults = () => props.liveDefaults ?? {}
+  const rows = () => getSliderRows(props.totalMemoryBytes)
+  const samplingRows = () => rows().filter((r) => r.group === "sampling")
+  const loadRows = () => rows().filter((r) => r.group === "load")
 
   const getValue = (row) => draft()[row.group]?.[row.key]
 
@@ -109,21 +110,23 @@ function SliderModal(props) {
       return
     }
     if (name === "up" || name === "k") {
-      setCursor((i) => (i - 1 + SLIDER_ROWS.length) % SLIDER_ROWS.length)
+      const len = rows().length
+      setCursor((i) => (i - 1 + len) % len)
       return
     }
     if (name === "down" || name === "j") {
-      setCursor((i) => (i + 1) % SLIDER_ROWS.length)
+      const len = rows().length
+      setCursor((i) => (i + 1) % len)
       return
     }
     if (name === "left" || name === "h" || name === "right" || name === "l") {
-      const row = SLIDER_ROWS[cursor()]
+      const row = rows()[cursor()]
       const delta = name === "right" || name === "l" ? 1 : -1
       setValue(row, stepRowValue(row, getValue(row), delta, Boolean(key?.shift), liveDefaults()))
       return
     }
     if (name === "d" || name === "backspace" || name === "delete") {
-      setValue(SLIDER_ROWS[cursor()], null)
+      setValue(rows()[cursor()], null)
       return
     }
     if (name === "r") {
@@ -175,12 +178,12 @@ function SliderModal(props) {
 
       <box flexDirection="column" marginTop={1}>
         <text dim>Sampling</text>
-        <For each={SAMPLING_ROWS}>{(row, i) => renderRow(row, i())}</For>
+        <For each={samplingRows()}>{(row, i) => renderRow(row, i())}</For>
       </box>
 
       <box flexDirection="column" marginTop={1}>
         <text dim>Load</text>
-        <For each={LOAD_ROWS}>{(row, i) => renderRow(row, SAMPLING_ROWS.length + i())}</For>
+        <For each={loadRows()}>{(row, i) => renderRow(row, samplingRows().length + i())}</For>
       </box>
 
       <Show when={error()}>
@@ -253,7 +256,7 @@ export default Plugin.define({
         const session = sessionID ? context.data?.session?.get?.(sessionID) : undefined
         const providerID = session?.model?.providerID
         if (!providerID) return
-        const isSplash = providerID === "splash"
+        const isSplash = providerID === (state().defaults?.providerId || "splash")
         if (splashSelected() !== isSplash) setSplashSelected(isSplash)
       } catch {}
     }
@@ -345,7 +348,7 @@ export default Plugin.define({
         if (!modelToLoad) {
           modelToLoad = await context.ui.dialog.prompt({
             title: "Splash model to reload",
-            placeholder: "e.g. lmstudio-community/Muse-Glimmer-1.5-30B-MLX-4bit",
+            placeholder: "e.g. my-local-model",
           })
           if (!modelToLoad) return false
         }
@@ -365,6 +368,7 @@ export default Plugin.define({
             mode={mode}
             initial={current.defaults}
             liveDefaults={liveDefaults}
+            totalMemoryBytes={sys().ramTotalBytes}
             onCancel={() => finish(false)}
             onSubmit={async (config) => {
               if (mode === "setup") {
