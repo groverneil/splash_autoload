@@ -39,7 +39,7 @@ Start (or restart) OpenCode and select a Splash model. On first use, OpenCode wi
   - Active model name, live loading/warming progress bar, elapsed time, and quick command hints.
   - Optional animated 8-bit robot (`idle`, `loading`, `thinking`, `reading`, `searching`, `writing`, `running`, `calling tool`, `summarizing`, `error`, `done` jump celebration with a short quip, and `sleeping` after 10s idle).
 - **Chat bar footer (right side):**
-  - Compact Splash status/activity badge when a Splash session is active (`● thinking`, `● reading`, `● searching`, `● writing`, `● running`, `● calling tool`, `● summarizing`, `! tool error`, `◐ splash · warming 64%`, or `● splash · low` when idle).
+  - Compact Splash status/activity badge when a Splash session is active (`● thinking`, `● reading`, `● searching`, `● writing`, `● running`, `● calling tool`, `● summarizing`, `! tool error`, `◐ splash · warming 64%`, or `● splash · ready` when idle).
 
 ## Configuration
 
@@ -69,8 +69,7 @@ Settings live in `~/.config/opencode/splash-autoload.json`. Override the locatio
   "load": {
     "max_context": "128K",
     "max_memory": "24G",
-    "kv_format": "int8",
-    "reasoning_effort": "low"
+    "kv_format": "int8"
   }
 }
 ```
@@ -85,7 +84,7 @@ Key notes:
   }
   ```
 - **Sampling flags** (`--sampling-default NAME=VALUE`): `temperature`, `repetition_penalty`, `top_p`, `top_k`, `min_p`, `presence_penalty`, `frequency_penalty`.
-- **Load flags**: `max_context` (`--max-context`), `max_memory` (`--max-memory`), `kv_format` (`--kv-format`: `int8 | bf16 | nvfp4 | q4_gs32_zpf16`), `reasoning_effort` (`--default-reasoning-effort`: `none | minimal | low | medium | high | xhigh | max`). Changing only `reasoning_effort` saves without unloading Splash.
+- **Load flags**: `max_context` (`--max-context`), `max_memory` (`--max-memory`), `kv_format` (`--kv-format`: `int8 | bf16 | nvfp4 | q4_gs32_zpf16`). Reasoning effort is controlled directly by OpenCode per request (legacy `load.reasoning_effort` entries in existing configs are safely ignored).
 - **`max_memory` presets** in `/splash` automatically scale to your machine's total RAM (`os.totalmem()`).
 - Saving from `/splash` or toggling `/robot` preserves your `providerId`, `server`, and `ui` settings.
 
@@ -124,7 +123,6 @@ When a change requires restarting Splash, `/splash` runs strictly in order:
 
 - **Right sidebar looks torn or clips when the window is narrow:** This is an upstream layout issue in OpenCode v2.7.0's right sidebar container (affecting built-in sections too). Press `<leader>b` (`session.sidebar.toggle`) to hide/show the sidebar; the chat-bar activity badge stays visible either way.
 - **Model not found:** Make sure the model directory exists directly inside `server.modelDir` and matches the model ID configured in OpenCode.
-- **Reasoning effort badge differs from OpenCode's prompt label:** OpenCode's per-session reasoning selector and Splash's `--default-reasoning-effort` are tracked separately.
 
 ## AI Disclaimer
 

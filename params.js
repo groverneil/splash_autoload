@@ -73,7 +73,6 @@ export function defaultServerConfig() {
 }
 
 export const KV_FORMATS = Object.freeze(["int8", "bf16", "nvfp4", "q4_gs32_zpf16"])
-export const REASONING_EFFORTS = Object.freeze(["none", "minimal", "low", "medium", "high", "xhigh", "max"])
 
 export const SAMPLING_FIELDS = Object.freeze([
   {
@@ -162,16 +161,6 @@ export const LOAD_FIELDS = Object.freeze([
     values: KV_FORMATS,
     validate: (v) => KV_FORMATS.includes(v),
     requirement: `one of: ${KV_FORMATS.join(", ")}`,
-  },
-  {
-    key: "reasoning_effort",
-    flag: "--default-reasoning-effort",
-    label: "Reasoning effort",
-    hint: `${REASONING_EFFORTS.join(" | ")} (blank = template default; no reload)`,
-    kind: "enum",
-    values: REASONING_EFFORTS,
-    validate: (v) => REASONING_EFFORTS.includes(v),
-    requirement: `one of: ${REASONING_EFFORTS.join(", ")}`,
   },
 ])
 
@@ -391,6 +380,8 @@ export function validateParams(input = {}) {
   const rawLoad = input?.load ?? {}
   if (rawLoad && typeof rawLoad === "object" && !Array.isArray(rawLoad)) {
     for (const [key, raw] of Object.entries(rawLoad)) {
+      // Ignore legacy reasoning_effort so existing configs migrate cleanly; OpenCode owns effort per request.
+      if (key === "reasoning_effort") continue
       const field = LOAD_BY_KEY.get(key)
       if (!field) {
         errors.push(`Unknown load parameter: ${key}`)

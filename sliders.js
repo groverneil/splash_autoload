@@ -1,5 +1,5 @@
 // Pure slider & preset-stepper metadata and math for the Splash TUI dialog.
-import { KV_FORMATS, REASONING_EFFORTS } from "./params.js"
+import { KV_FORMATS } from "./params.js"
 
 export function buildMemoryPresets(totalBytes) {
   const totalGiB = Number.isFinite(totalBytes) && totalBytes > 0 ? totalBytes / 1024 ** 3 : 0
@@ -130,14 +130,6 @@ export const SLIDER_ROWS = Object.freeze([
     kind: "cycle",
     options: [null, ...KV_FORMATS],
     defaultLabel: "int8",
-  },
-  {
-    group: "load",
-    key: "reasoning_effort",
-    label: "Reasoning",
-    kind: "cycle",
-    options: [null, ...REASONING_EFFORTS],
-    defaultLabel: "auto",
   },
 ])
 
@@ -301,7 +293,7 @@ export function deriveSessionActivity(status, messages) {
   return "thinking"
 }
 
-export function formatModelModeBadge({ phase, percent, serving, reasoningEffort, activity } = {}) {
+export function formatModelModeBadge({ phase, percent, serving, activity } = {}) {
   if (ACTIVE_MODE_PHASES.has(phase)) {
     const suffix = phase === "warming" && percent !== null && percent !== undefined ? `warming ${percent}%` : phase
     return { text: `◐ splash · ${suffix}`, color: "warning", dim: false }
@@ -315,9 +307,8 @@ export function formatModelModeBadge({ phase, percent, serving, reasoningEffort,
   if (serving && activity) {
     return { text: `● ${activity}`, color: "accent", dim: false }
   }
-  const effort = reasoningEffort ? String(reasoningEffort).trim() : ""
   if (serving) {
-    return { text: `● splash · ${effort || "ready"}`, color: "accent", dim: false }
+    return { text: "● splash · ready", color: "accent", dim: false }
   }
-  return { text: `○ splash · ${effort || "idle"}`, color: undefined, dim: true }
+  return { text: "○ splash · idle", color: undefined, dim: true }
 }

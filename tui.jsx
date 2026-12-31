@@ -86,8 +86,6 @@ function deriveLiveDefaults(modelInfo, status) {
   const ctx = modelInfo?.context_length ?? modelInfo?.max_model_len ?? status?.capabilities?.max_context_tokens
   const ctxLabel = formatContextLabel(ctx)
   if (ctxLabel) out.max_context = ctxLabel
-  const reason = modelInfo?.reasoning?.default ?? status?.reasoning_effort
-  if (reason) out.reasoning_effort = String(reason)
   return out
 }
 
@@ -513,7 +511,7 @@ export default Plugin.define({
               context.ui.toast.show({
                 message: res.reloaded
                   ? `Splash ready: ${shortModel(res.model)}`
-                  : "Saved reasoning effort (no reload)",
+                  : "No parameter changes (Splash unchanged)",
                 variant: "success",
               })
               finish(true)
@@ -780,19 +778,17 @@ export default Plugin.define({
             return null
           }
         }
-        const reasoningEffort = () => st().defaults?.load?.reasoning_effort || liveDefaults().reasoning_effort || null
         const badge = () =>
           formatModelModeBadge({
             phase: prog()?.phase,
             percent: prog()?.percent,
             serving: st().serving,
-            reasoningEffort: reasoningEffort(),
             activity: activity(),
           })
 
         return (
           <Show when={showBadge()}>
-            <box flexShrink={0} overflow="hidden">
+            <box flexShrink={0} paddingLeft={1} overflow="hidden">
               <text wrapMode="none" color={badge().color} dim={badge().dim}>
                 {badge().text}
               </text>

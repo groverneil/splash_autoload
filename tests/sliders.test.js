@@ -69,7 +69,6 @@ test("formatRowValue shows actual default values instead of the word default", (
   assert.equal(formatRowValue(byKey("min_p"), undefined), "0.00")
   assert.equal(formatRowValue(byKey("kv_format"), null), "int8")
   assert.equal(formatRowValue(byKey("max_context"), null, { max_context: "588K" }), "588K")
-  assert.equal(formatRowValue(byKey("reasoning_effort"), null, { reasoning_effort: "low" }), "low")
   assert.equal(isRowAdjusted(undefined), false)
   assert.equal(isRowAdjusted(0.6), true)
 })
@@ -237,7 +236,7 @@ test("compaction/summarization reports summarizing and clears prior tool error",
   assert.equal(deriveSessionActivity("running", completed), "thinking")
 })
 
-test("formatModelModeBadge reflects Splash phase, live activity, and reasoning effort mode", () => {
+test("formatModelModeBadge reflects Splash phase and live activity", () => {
   assert.deepEqual(formatModelModeBadge({ phase: "idle", serving: null }), {
     text: "○ splash · idle",
     color: undefined,
@@ -253,8 +252,8 @@ test("formatModelModeBadge reflects Splash phase, live activity, and reasoning e
     color: "warning",
     dim: false,
   })
-  assert.deepEqual(formatModelModeBadge({ phase: "idle", serving: "org/m", reasoningEffort: "low" }), {
-    text: "● splash · low",
+  assert.deepEqual(formatModelModeBadge({ phase: "idle", serving: "org/m" }), {
+    text: "● splash · ready",
     color: "accent",
     dim: false,
   })

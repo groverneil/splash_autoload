@@ -30,7 +30,6 @@ test("validateParams accepts valid sampling and load parameters and normalizes c
       max_context: "128k",
       max_memory: "28g",
       kv_format: "INT8",
-      reasoning_effort: "HIGH",
     },
   })
 
@@ -51,7 +50,6 @@ test("validateParams accepts valid sampling and load parameters and normalizes c
       max_context: "128K",
       max_memory: "28G",
       kv_format: "int8",
-      reasoning_effort: "high",
     },
   })
 })
@@ -80,19 +78,23 @@ test("validateParams omits blank fields and rejects out-of-range or unknown para
       max_context: "0K",
       max_memory: "abc",
       kv_format: "fp8",
-      reasoning_effort: "turbo",
       nope: "x",
     },
   })
   assert.equal(bad.ok, false)
-  assert.equal(bad.errors.length, 13)
+  assert.equal(bad.errors.length, 12)
+
+  // Legacy reasoning_effort is ignored cleanly for backward compatibility.
+  const legacy = validateParams({ load: { max_context: "128K", reasoning_effort: "low" } })
+  assert.equal(legacy.ok, true)
+  assert.deepEqual(legacy.config.load, { max_context: "128K" })
 })
 
 test("buildSplashArgs emits Splash-only CLI flags and skips unset fields", () => {
   const args = buildSplashArgs({
     version: 1,
     sampling: { temperature: 0.4, repetition_penalty: 1.1 },
-    load: { max_context: "128K", kv_format: "int8", reasoning_effort: "high" },
+    load: { max_context: "128K", kv_format: "int8" },
   })
   assert.deepEqual(args, [
     "--sampling-default",
@@ -103,28 +105,22 @@ test("buildSplashArgs emits Splash-only CLI flags and skips unset fields", () =>
     "128K",
     "--kv-format",
     "int8",
-    "--default-reasoning-effort",
-    "high",
   ])
   assert.deepEqual(buildSplashArgs({ version: 1, sampling: {}, load: {} }), [])
 })
 
-test("needsReload returns false for reasoning_effort-only changes and true for load/sampling changes", () => {
-  const base = { version: 1, sampling: { temperature: 0.6 }, load: { max_context: "128K", reasoning_effort: "low" } }
-  assert.equal(
-    needsReload(base, { version: 1, sampling: { temperature: 0.6 }, load: { max_context: "128K", reasoning_effort: "high" } }),
-    false,
-  )
+test("needsReload returns false when params are unchanged and true for load/sampling changes", () => {
+  const base = { version: 1, sampling: { temperature: 0.6 }, load: { max_context: "128K" } }
   assert.equal(
     needsReload(base, { version: 1, sampling: { temperature: 0.6 }, load: { max_context: "128K" } }),
     false,
   )
   assert.equal(
-    needsReload(base, { version: 1, sampling: { temperature: 0.6 }, load: { max_context: "256K", reasoning_effort: "low" } }),
+    needsReload(base, { version: 1, sampling: { temperature: 0.6 }, load: { max_context: "256K" } }),
     true,
   )
   assert.equal(
-    needsReload(base, { version: 1, sampling: { temperature: 0.8 }, load: { max_context: "128K", reasoning_effort: "low" } }),
+    needsReload(base, { version: 1, sampling: { temperature: 0.8 }, load: { max_context: "128K" } }),
     true,
   )
 })

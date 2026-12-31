@@ -225,7 +225,7 @@ test("reload refuses invalid params without unloading and refuses non-Splash mod
   assert.equal(stopped, false)
 })
 
-test("reload does not unload or restart Splash when only reasoning_effort changed", async () => {
+test("reload does not unload or restart Splash when sampling and load params are unchanged", async () => {
   let stopped = false
   let started = false
   let savedConfig = null
@@ -249,7 +249,7 @@ test("reload does not unload or restart Splash when only reasoning_effort change
       loadConfig: () => ({
         configured: true,
         configPath: "/tmp/splash.json",
-        config: { version: 1, sampling: { temperature: 0.6 }, load: { max_context: "128K", reasoning_effort: "low" } },
+        config: { version: 1, sampling: { temperature: 0.6 }, load: { max_context: "128K" } },
       }),
       saveConfig: (cfg) => {
         savedConfig = cfg
@@ -260,12 +260,12 @@ test("reload does not unload or restart Splash when only reasoning_effort change
   const res = await ensure.reload({
     model: "org/qwen",
     sampling: { temperature: 0.6 },
-    load: { max_context: "128K", reasoning_effort: "xhigh" },
+    load: { max_context: "128K" },
     persist: true,
   })
 
   assert.equal(res.reloaded, false)
   assert.equal(stopped, false)
   assert.equal(started, false)
-  assert.equal(savedConfig.load.reasoning_effort, "xhigh")
+  assert.equal(savedConfig.load.max_context, "128K")
 })
