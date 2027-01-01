@@ -182,10 +182,13 @@ export function needsReload(prevConfig = emptyConfig(), nextConfig = emptyConfig
   return false
 }
 
+// A GGUF ID is OWNER/REPO:VARIANT; its files live in the OWNER/REPO/VARIANT folder.
 export function resolveModelPath(model, modelDir = DEFAULT_SERVER_CONFIG.modelDir) {
   if (!model || typeof model !== "string" || isAbsolute(model)) return null
   const baseDir = resolve(expandHome(modelDir))
-  const candidate = resolve(baseDir, model)
+  const [repo, variant, ...extra] = model.split(":")
+  if (variant !== undefined && (extra.length > 0 || !repo || !/^\w[\w.-]*$/.test(variant))) return null
+  const candidate = resolve(baseDir, repo, variant ?? "")
   if (candidate === baseDir || !candidate.startsWith(baseDir + sep)) return null
   return candidate
 }

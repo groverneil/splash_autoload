@@ -75,7 +75,8 @@ Settings live in `~/.config/opencode/splash-autoload.json`. Override the locatio
 ```
 
 Key notes:
-- **`server.modelDir`** is the **only** directory searched for local models (no Hugging Face cache fallback). Model paths that escape `modelDir` are rejected.
+- **`server.modelDir`** is the **only** directory searched for local models (no Hugging Face cache fallback). Model paths that escape `modelDir` are rejected. A GGUF model ID such as `org/repo-GGUF:UD-Q4_K_M` is loaded from the `org/repo-GGUF/UD-Q4_K_M` folder.
+- **Switching models** waits for any active request, unloads the running Splash model, then loads the new one. If another program is using `server.url`, it is left alone and an error is shown.
 - **`server.command`** is spawned directly without requiring a shell wrapper (`~/.zshrc`), passing `--model`, `--model-dir`, `--host`, `--port`, `extraArgs`, optional `--draft-model` (from `server.draftModels`), and configured sampling/load flags.
 - **`server.draftModels`** maps model IDs to local draft model paths (absolute or relative to `modelDir`), e.g.:
   ```json

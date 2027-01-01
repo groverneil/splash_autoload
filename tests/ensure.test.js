@@ -61,6 +61,16 @@ test("buildLaunchArgs resolves model strictly inside modelDir and real.onDisk ig
     mkdirSync(join(root, "org", "present"), { recursive: true })
     assert.equal(real.onDisk("org/present", { modelDir: root }), true)
     assert.equal(real.onDisk("org/missing", { modelDir: root }), false)
+    mkdirSync(join(root, "org", "repo-GGUF", "UD-Q4_K_M"), { recursive: true })
+    assert.equal(real.onDisk("org/repo-GGUF:UD-Q4_K_M", { modelDir: root }), true)
+    assert.equal(real.onDisk("org/repo-GGUF:UD-Q5_K_XL", { modelDir: root }), false)
+    const gguf = buildLaunchArgs("org/repo-GGUF:UD-Q4_K_M", [], { modelDir: root })
+    assert.deepEqual(gguf.slice(0, 4), [
+      "--model",
+      "org/repo-GGUF:UD-Q4_K_M",
+      "--model-dir",
+      join(root, "org", "repo-GGUF", "UD-Q4_K_M"),
+    ])
     assert.equal(real.onDisk("../outside", { modelDir: root }), false)
   } finally {
     rmSync(root, { recursive: true, force: true })
@@ -102,6 +112,61 @@ test("ensure waits while busy, times out at maxWait, and recovers queue after fa
   // Queue must remain usable after a failed request.
   await ensure("org/new")
   assert.equal(serving, "org/new")
+})
+
+function switchingIo(overrides = {}) {
+  const calls = []
+  let serving = "org/old"
+  const io = {
+    serving: async () => serving,
+    isSplash: async () => true,
+    busy: async () => false,
+    onDisk: () => true,
+    stop: async () => {
+      calls.push("stop")
+      serving = undefined
+      return { stopped: true, pids: [1] }
+    },
+    start: async (model) => {
+      calls.push(`start ${model}`)
+      if (serving) return { ok: false, code: 1, log: `Splash is already serving ${serving}` }
+      serving = model
+      return { ok: true, log: "" }
+    },
+    sleep: async () => {},
+    ...overrides,
+  }
+  return { io, calls }
+}
+
+test("ensure unloads the current model before starting a different one", async () => {
+  const { io, calls } = switchingIo()
+  const phases = []
+  const ensure = createEnsure(io, { onProgress: (p) => phases.push(p.phase) })
+  await ensure("org/new")
+  await ensure("org/new")
+  assert.deepEqual(calls, ["stop", "start org/new"])
+  assert.deepEqual(phases, ["starting", "unloading", "starting", "ready"])
+})
+
+test("ensure never stops the running server when the switch cannot go ahead", async () => {
+  const missing = switchingIo({ onDisk: () => false })
+  await assert.rejects(() => createEnsure(missing.io)("org/new"), /not found in/)
+  assert.deepEqual(missing.calls, [])
+
+  const busy = switchingIo({ busy: async () => true })
+  await assert.rejects(() => createEnsure(busy.io, { maxWait: 1 })("org/new"), /busy with another model/)
+  assert.deepEqual(busy.calls, [])
+
+  const foreign = switchingIo({ isSplash: async () => false })
+  await assert.rejects(() => createEnsure(foreign.io)("org/new"), /in use by another program/)
+  assert.deepEqual(foreign.calls, [])
+})
+
+test("ensure reports a failed unload instead of starting a second Splash", async () => {
+  const stuck = switchingIo({ stop: async () => ({ stopped: false, pids: [1] }) })
+  await assert.rejects(() => createEnsure(stuck.io)("org/new"), /Could not stop Splash/)
+  assert.deepEqual(stuck.calls, [])
 })
 
 test("ensure passes saved Splash CLI args and emits live loading/warming/ready progress", async () => {

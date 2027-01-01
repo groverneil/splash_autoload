@@ -115,6 +115,7 @@ export const real = {
   models: (server) => get(server, "/v1/models"),
   status: (server) => get(server, "/status"),
   serving: async (server) => (await get(server, "/v1/models"))?.data?.[0]?.id,
+  isSplash: async (server) => (await get(server, "/v1/models"))?.data?.[0]?.owned_by === "splash",
   busy: async (server) => ((await get(server, "/status"))?.active_requests?.length ?? 0) > 0,
   onDisk: (model, server) => {
     const srv = resolveServer(server)
@@ -298,6 +299,27 @@ export function createEnsure(io = real, options = 300) {
     }
   }
 
+  // Splash refuses to start while another copy is serving, so unload the current model first.
+  const unloadCurrent = async (model, server) => {
+    const current = await io.serving(server)
+    if (!current || typeof io.stop !== "function") return
+    if (typeof io.isSplash === "function" && !(await io.isSplash(server))) {
+      throw new Error(`${server.url} is in use by another program (serving ${current}). Stop it or change server.url.`)
+    }
+    emit({
+      model,
+      phase: "unloading",
+      stepsDone: null,
+      stepsTotal: null,
+      percent: null,
+      message: `Unloading ${current}`,
+    })
+    const res = await io.stop(server)
+    if (res?.stopped === false) {
+      throw new Error(`Could not stop Splash (serving ${current}) to load ${model}.`)
+    }
+  }
+
   const startAndVerify = async (model, args, server) => {
     emit({
       model,
@@ -361,6 +383,7 @@ export function createEnsure(io = real, options = 300) {
       await waitWhileBusy(model, cfg.server)
       const latestCfg = readConfig()
       const args = buildSplashArgs(latestCfg)
+      await unloadCurrent(model, latestCfg.server)
       await startAndVerify(model, args, latestCfg.server)
     } catch (err) {
       emit({

@@ -191,6 +191,10 @@ test("parseServerUrl, resolveModelPath, validateConfig, and getDefaultConfigPath
   assert.equal(resolveModelPath("../etc/passwd", "/opt/models"), null)
   assert.equal(resolveModelPath("/abs/path", "/opt/models"), null)
   assert.equal(resolveModelPath("", "/opt/models"), null)
+  assert.equal(resolveModelPath("org/repo-GGUF:UD-Q4_K_M", "/opt/models"), "/opt/models/org/repo-GGUF/UD-Q4_K_M")
+  for (const bad of ["org/repo:", "org/repo:..", "org/repo:../../x", "org/repo:a:b", ":UD-Q4_K_M", "../x:UD-Q4_K_M"]) {
+    assert.equal(resolveModelPath(bad, "/opt/models"), null, bad)
+  }
 
   const bad = validateConfig({
     server: { url: "not-a-url", command: [], startTimeoutMs: -5, unknown: true },
